@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug bloodlet",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/bloodlet",
+      "args": [],
+      "preLaunchTask": "blood build"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "blood build",
+      "type": "process",
+      "command": "${userHome}/.blood/bin/blood",
+      "args": ["build", "--dev", "--symbols"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "blood test",
+      "type": "process",
+      "command": "${userHome}/.blood/bin/blood",
+      "args": ["test"],
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    }
+  ]
+}

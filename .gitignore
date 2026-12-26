@@ -1,0 +1,15 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/bloodlet
+*.dSYM/
+.DS_Store
+
+# Private planning docs. They include reference images we may not redistribute.
+/.claude/docs/
+/.claude/settings.local.json
