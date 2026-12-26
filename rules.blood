@@ -96,15 +96,18 @@ pub fn is_protected(path: str, home: str) -> bool {
     // The home folder and everything above it.
     if path == "/" || path == home || home.starts_with("$path/") { return true }
     for root in ["/System", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/Library/Keychains"] {
-        if is_at_or_in(path, root) && !is_at_or_in(path, "/usr/local") { return true }
+        if overlaps(path, root) && !is_at_or_in(path, "/usr/local") { return true }
     }
     for rest in ["Library/Keychains", "Library/Mail", "Library/Messages"] {
-        if is_at_or_in(path, "$home/$rest") { return true }
+        if overlaps(path, "$home/$rest") { return true }
     }
     for part in path.split("/") {
         if part == ".git" || part.ends_with(".photoslibrary") || part.ends_with(".photolibrary") { return true }
     }
     false
 }
+
+/// Whether either path holds the other: removing a folder also removes what is protected in it.
+priv fn overlaps(a: str, b: str) -> bool { is_at_or_in(a, b) || is_at_or_in(b, a) }
 
 priv fn is_at_or_in(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }
