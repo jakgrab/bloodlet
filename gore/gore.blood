@@ -27,6 +27,8 @@ pub struct Organ {
     pub opacity: f32 = 1.0
 }
 pub const SHAPES: u64 = 8
+/// Its radius now, shrinking as a cut closes.
+fn Organ.radius(o: Organ) -> f32 { o.at.r * (1.0 - (1.0 - o.left) * ease(0.40, 1.0, o.cut)) }
 
 /// The whole picture at one moment.
 @derive(Copy)
@@ -35,8 +37,6 @@ pub struct Body {
     pub pulse: Pulse
     /// 1 while something is lit, which quiets everything else.
     pub hush: f32 = 0.0
-    /// 1 blacks the body out.
-    pub dim: f32 = 0.0
 }
 
 // ---- The beat ----
@@ -115,17 +115,12 @@ fn Fit.around(f: Fit, at: Spot, reach: f32) -> ui.Rect { f.rect(at.x - reach, at
 /// Three numbers for a shader. `a` stays 1 because the GPU multiplies the others by it.
 fn lanes(r: f32, g: f32, b: f32) -> ui.Color { ui.Color { r, g, b, a: 1.0 } }
 
-/// Adds the body to the open stack, which must fill the window, as children. Whatever goes over it needs a
+/// Adds the body to the open stack, which must fill the window, as a child. Whatever goes over it needs a
 /// child of its own after it. Reserve `marks(organs.len())` first.
 pub fn Body.paint<Msg>(b: Body, mut v: ui.View<Msg>, skin: Skin, organs: [Organ]) {
     let f = Fit.of(v.vp())
     v.stack("body", ui.Box.fill()) { mut v =>
         if skin == .Flat { b.paint_flat(mut v, f, organs) } else { b.paint_wet(mut v, f, organs) }
-    }
-    if b.dim > 0.0 {
-        v.stack("dim", ui.Box.fill()) { mut v =>
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, v.vp().w, v.vp().h), fill: ui.Color { r: 0.0, g: 0.0, b: 0.0, a: b.dim } })
-        }
     }
 }
 /// The most rectangles `Body.paint` uses in a frame.
@@ -150,7 +145,8 @@ fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
     }
     for o in organs {
         let a = std.num.clamp(o.opacity, 0.0, 1.0)
-        if a <= 0.0 { continue }
+        // The shader can't draw an organ with no size.
+        if a <= 0.0 || o.radius() < 0.5 { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: f.around(o.at, o.at.r * 1.42 + 4.0), material: ORGAN, radius: b.pulse.turn, border_w: (1 + o.shape % SHAPES).to_f32()
             fill: ui.Color { r: o.lit, g: o.level, b: b.felt(o.at), a }

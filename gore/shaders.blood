@@ -216,7 +216,7 @@ MATERIAL(organ_fs) {
     float edge = field(f, float3(v * fit, 0)).w, in_ = cov(edge, px);
     float3 light = ARTERY * .07 * exp(-max(edge, 0.f) / 9) * (1 + beat) * smoothstep(4., -.30 * R, l - R * 1.42);
     if (in_ <= 0) return over(light * seen, 1, in.pos.xy);
-    float3 n = facing(f, v * fit); float fres = 1 - n.z;
+    float3 n = facing(f, v * fit); float fres = saturate(1 - n.z);
 
     float top = 1e5, bottom = -1e5;
     for (int j = 0; j < 3; j++) { float4 b = f.lobe[j]; top = min(top, (b.y - b.w) * r); bottom = max(bottom, (b.y + b.w) * r); }

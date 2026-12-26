@@ -47,7 +47,7 @@ test "drips fall only from an organ that is open, and never from one fading out"
 struct Page { skin: bloodlet.gore.Skin, organs: [bloodlet.gore.Organ; 16] }
 fn page(p: Page, mut v: ui.View<u64>) {
     v.stack("page", ui.Box.fill()) { mut v =>
-        let body = bloodlet.gore.Body { heart: bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }, pulse: bloodlet.gore.Pulse {}, dim: 0.2 }
+        let body = bloodlet.gore.Body { heart: bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }, pulse: bloodlet.gore.Pulse {} }
         body.paint(mut v, p.skin, p.organs)
     }
 }

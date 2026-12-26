@@ -7,7 +7,8 @@ namespace bloodlet.gore.demo
 
 const N: u64 = 8
 const HEART: bloodlet.gore.Spot = bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }
-const CLEAN_S: f32 = 5.0
+/// Long enough for all eight cuts to finish, one after another.
+const CLEAN_S: f32 = 5.3
 const FADE_S: f32 = 0.25
 /// How often a hidden window checks whether it can be seen again.
 const NAP_MS: u64 = 250
@@ -34,7 +35,7 @@ pub enum Stage { Choosing, Cleaning { from: f32 }, Cleaned }
 pub enum Msg { Fill { i: u64 }, FillPart { i: u64 }, Clean, Reset }
 
 @derive(Copy)
-struct Seen { level: f32, cut: f32 }
+struct Seen { level: f32, cut: f32, left: f32 }
 struct State {
     level: [f32; 8] = [1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]
     stage: Stage = .Choosing
@@ -42,8 +43,8 @@ struct State {
     still: bool
     pulse: bloodlet.gore.Pulse
     t: f32 = 0.0
-    /// With reduced motion, the levels and cuts being faded away from, and when that began.
-    was: [Seen; 8] = [Seen { level: 0.0, cut: 0.0 }; 8]
+    /// With reduced motion, what each organ is fading away from, and when that began.
+    was: [Seen; 8] = [Seen { level: 0.0, cut: 0.0, left: 1.0 }; 8]
     changed: f32 = -1.0
 }
 /// Two names sit above their organ, clear of the vessels below.
@@ -68,6 +69,8 @@ fn State.cut(s: State, i: u64) -> f32 {
     }
 }
 fn State.fading(s: State) -> bool { s.still && s.t - s.changed < FADE_S }
+/// The size cleaning leaves organ `i`. An emptied one shrivels.
+fn State.left(s: State, i: u64) -> f32 { if s.level[i] == 1.0 { 0.34 } else { std.f32.sqrt(1.0 - s.level[i]) } }
 /// What is still on the disk, as the cuts drain it away.
 fn State.used(s: State) -> f32 { let gb: f32 = 441.5
     for i in 0..N { gb -= fake(i).gb * s.level[i] * bloodlet.gore.ease(0.30, 0.92, s.cut(i)) }
@@ -76,13 +79,20 @@ fn State.used(s: State) -> f32 { let gb: f32 = 441.5
 /// Whether the next frame can differ from this one without any input.
 fn State.moving(s: State) -> bool { !s.still || s.fading() }
 
-fn advance(mut s: State, dt: f32) {
+fn calm(mut s: State, still: bool) {
+    s.still = still
+    s.pulse = if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} }
+}
+/// Moves time on, and says whether the picture changed. The step that ends a fade still changes it.
+fn advance(mut s: State, dt: f32) -> bool {
+    let moved = s.moving()
     s.t += dt
     if s.stage is .Cleaning { from } && s.t - from > CLEAN_S { s.stage = .Cleaned }
     s.pulse.advance(dt, match s.stage { .Choosing => .Resting, .Cleaning(_) => .Cutting, .Cleaned => .Relieved })
+    moved || s.moving()
 }
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    for i in 0..N { s.was[i] = Seen { level: s.level[i], cut: s.cut(i) } }
+    for i in 0..N { s.was[i] = Seen { level: s.level[i], cut: s.cut(i), left: s.left(i) } }
     s.changed = s.t
     let choosing = s.stage == .Choosing
     match msg {
@@ -130,10 +140,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             let rest = fake(i).spot()
             organs[i] = bloodlet.gore.Organ {
                 at: s.pulse.sway(rest, i), shape: i
-                level: std.num.clamp(v.spring("level${i}", s.level[i], ui.motion.CAMERA), 0.0, 1.0)
+                level: if s.still { s.level[i] } else { std.num.clamp(v.spring("level${i}", s.level[i], ui.motion.CAMERA), 0.0, 1.0) }
                 lit: std.num.clamp(v.spring("lit${i}", if lit { 1.0 } else { 0.0 }, ui.motion.SWIFT), 0.0, 1.0)
                 cut: s.cut(i)
-                left: if s.level[i] == 1.0 { 0.34 } else { std.f32.sqrt(1.0 - s.level[i]) }
+                left: s.left(i)
             }
         }
         let hush = std.num.clamp(v.spring("hush", if any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
@@ -144,7 +154,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             let both = [organs[0]; 16]
             for i in 0..N {
                 both[i] = organs[i]
-                both[N + i] = bloodlet.gore.Organ { level: s.was[i].level, cut: s.was[i].cut, opacity: 0.99 * (1.0 - gone), ..organs[i] }
+                both[N + i] = bloodlet.gore.Organ { level: s.was[i].level, cut: s.was[i].cut, left: s.was[i].left, opacity: 0.99 * (1.0 - gone), ..organs[i] }
             }
             body.paint(mut v, s.skin, both)
         } else {
@@ -191,14 +201,13 @@ pub fn main() -> u8 {
         defer sh.close()
         let _ = sh.font(SERIF, "assets/fonts/LibreCaslonCondensed-SemiBold.ttf", 6)
         let _ = sh.font(MONO, "assets/fonts/OpenMono-Regular.ttf", 4)
-        let still = args.contains("still") || bloodlet.gore.wants_stillness()
         let skin = if args.contains("flat") { bloodlet.gore.Skin.Flat } else { bloodlet.gore.Skin.dress(sh) }
-        let pulse = if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} }
-        let s = State { skin, still, pulse }
-        std.sys.Stdio.eprintln("${skin}, ${if still { "still" } else { "moving" }}")
+        let s = State { skin, still: false, pulse: bloodlet.gore.Pulse {} }
+        std.sys.Stdio.eprintln("${skin}")
         let w = ui.Scene.new<Msg>(1280.0, 800.0)
         w.reserve_paint(bloodlet.gore.marks(2 * N) + 8)
-        w.prefer(if still { .Reduced } else { .Full })
+        // `.Reduced` would make hover jump. Here it only brightens, so it may fade.
+        w.prefer(.Full)
         let ev = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
         let last = std.perf.now_ns()
         // Set once a frame has told the display link to stop. Until something changes, nothing more is drawn.
@@ -208,8 +217,14 @@ pub fn main() -> u8 {
             let seen = bloodlet.gore.in_sight()
             let kind = ui.engine.FrameKind.Idle
             if seen {
-                advance(mut s, std.num.min((now - last).to_f32() / 1.0e9, 0.1))
-                if s.moving() { w.invalidate() }
+                let still = args.contains("still") || bloodlet.gore.wants_stillness()
+                if still != s.still {
+                    calm(mut s, still)
+                    w.invalidate()
+                }
+                // Time spent resting doesn't count, or a fade would start partly done.
+                let dt = if resting { 0.0 } else { std.num.min((now - last).to_f32() / 1.0e9, 0.1) }
+                if advance(mut s, dt) { w.invalidate() }
                 kind = w.step_host_with(s, mut sh, draw)
             }
             last = now
@@ -221,4 +236,15 @@ pub fn main() -> u8 {
         }
         0
     }
+}
+
+test "every cut has finished by the time cleaning ends" {
+    let s = State { skin: .Flat, still: false, pulse: bloodlet.gore.Pulse {}, level: [1.0; 8], stage: .Cleaning { from: 0.0 }, t: CLEAN_S }
+    for i in 0..N { assert s.cut(i) == 1.0 }
+}
+test "the step that ends a fade is drawn, and nothing after it" {
+    let s = State { skin: .Flat, still: true, pulse: bloodlet.gore.Pulse.still(), changed: 0.0 }
+    assert advance(mut s, FADE_S - 0.01)
+    assert advance(mut s, 0.02) && !s.moving()
+    assert !advance(mut s, 0.02)
 }

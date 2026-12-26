@@ -41,8 +41,7 @@ fn Organ.paint_flat<Msg>(o: Organ, mut v: ui.View<Msg>, f: Fit, hush: f32) {
     let a = std.num.clamp(o.opacity, 0.0, 1.0)
     let light = 1.0 - 0.70 * hush * (1.0 - o.lit)
     if a <= 0.0 { return }
-    let shrink = ease(0.40, 1.0, o.cut)
-    let at = Spot { r: o.at.r * (1.0 - shrink * (1.0 - o.left)), ..o.at }
+    let at = Spot { r: o.radius(), ..o.at }
     let level = o.level * (1.0 - ease(0.30, 0.92, o.cut))
     let _ = v.paint_rect(disc(f, at, ink(0x0D0202, light, a), 0.0, ui.Color.clear()))
     if level > 0.996 {
