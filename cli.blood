@@ -1,0 +1,46 @@
+/// The command line: `bloodlet scan <path>`.
+namespace bloodlet.cli
+
+pub struct Outcome {
+    pub out: str
+    pub err: str
+    /// 0 when everything was read, 1 when something was skipped or the scan failed, 2 for bad usage.
+    pub status: u8
+}
+
+priv const USAGE: str = "usage: bloodlet scan <path>\n"
+
+pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, std.sys.Fs } {
+    if args.len() != 2 || args[0] != "scan" || args[1].is_empty() { return fail_with(USAGE, 2) }
+    let path = strip_slashes(args[1])
+    let shown = bloodlet.report.escape(path)
+    let start = try { bloodlet.Disk.look(path)? } catch {
+        bloodlet.ReadError { why } => return fail_with("bloodlet: can't read $shown: ${why.words()}\n", 1),
+    }
+    if start.kind is .Symlink {
+        return fail_with("bloodlet: $shown is a symlink, and Bloodlet never follows symlinks. Give it the folder the link points to.\n", 1)
+    }
+    if !start.is_dir() { return fail_with("bloodlet: $shown is not a folder\n", 1) }
+    let .Some(home_dir) = home else { return fail_with("bloodlet: HOME is not set\n", 1) }
+    let root = try { std.sys.Fs.resolve(path)? } catch {
+        std.sys.IoError { .. } => return fail_with("bloodlet: can't find $shown\n", 1),
+    }
+    let home_root = try { std.sys.Fs.resolve(home_dir)? } catch {
+        std.sys.IoError { .. } => return fail_with("bloodlet: can't find the home folder ${bloodlet.report.escape(home_dir)}\n", 1),
+    }
+    let report = try { bloodlet.scan.scan(root, home_root)? } catch {
+        bloodlet.ReadError { why } => return fail_with("bloodlet: can't scan $shown: ${why.words()}\n", 1),
+    }
+    Outcome { out: bloodlet.report.render(report), err: "", status: if report.skipped.is_empty() { 0 } else { 1 } }
+}
+
+priv fn fail_with(message: str, status: u8) -> Outcome {
+    Outcome { out: "", err: message.clone(), status }
+}
+
+/// `a/b//` becomes `a/b`. A path of only slashes stays `/`.
+priv fn strip_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end].clone()
+}

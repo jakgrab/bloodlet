@@ -1,0 +1,104 @@
+namespace bloodlet.report
+
+priv fn finding(kind: bloodlet.Kind, path: str, allocated: u64, unread: u64) -> bloodlet.Finding {
+    bloodlet.Finding {
+        kind, class: kind.facts().class,
+        place: .Path { path: path.clone(), id: std.sys.FileId { dev: 1, low: 2 } },
+        allocated, unread,
+        reason: "Its info.plist says Xcode made it for /home/x/App/App.xcodeproj",
+        last_used: .Some(std.time.Timestamp { ns: 1_793_610_357_000_000_000 }),
+        project: .Some("/home/x/App"),
+    }
+}
+
+priv fn report(move findings: Vec<bloodlet.Finding>, move skipped: Vec<bloodlet.scan.Skipped>) -> bloodlet.scan.Report {
+    bloodlet.scan.Report { root: "/home/x", total: 36864, findings, skipped }
+}
+
+test "sizes are decimal, rounded to one place" {
+    assert human(0) == "0 B"
+    assert human(999) == "999 B"
+    assert human(1000) == "1.0 KB"
+    assert human(1049) == "1.0 KB"
+    assert human(1050) == "1.1 KB"
+    assert human(1500) == "1.5 KB"
+    assert human(999_949) == "999.9 KB"
+    assert human(999_950) == "1.0 MB"
+    assert human(1_000_000_000) == "1.0 GB"
+    assert human(12_345_678_901) == "12.3 GB"
+    assert human(std.u64.MAX) == "18446.7 PB"
+}
+
+test "escape writes control characters out and leaves the rest" {
+    assert escape("plain name é 日本") == "plain name é 日本"
+    assert escape("a\u{1b}[31mb") == "a\\x1b[31mb"
+    assert escape("one\ntwo\tthree") == "one\\x0atwo\\x09three"
+    assert escape("del\u{7f}") == "del\\x7f"
+    assert escape("csi\u{9b}x") == "csi\\u{9b}x"
+    assert escape("back\\slash") == "back\\slash"
+    assert escape("") == ""
+}
+
+test "a complete scan prints each finding and the totals" {
+    let r = report([finding(.DerivedData, "/home/x/DD/App-abc", 16384, 0)], [])
+    let want = """
+        Scanned /home/x
+
+        16.4 KB (16384 bytes)  Xcode DerivedData  [Regrows]
+          /home/x/DD/App-abc
+          Its info.plist says Xcode made it for /home/x/App/App.xcodeproj
+          Made by: Xcode, when it built or indexed a project
+          If removed: The next build and index start from nothing
+          Comes back: Built again by Xcode, the next time you open and build the project
+          Last used: 2026-11-02
+          Project: /home/x/App
+
+        Findings: 1, 16384 bytes (16.4 KB)
+        Total: 36864 bytes (36.9 KB)
+
+        """
+    assert render(r) == want
+}
+
+test "a partial scan says so everywhere it matters" {
+    let r = report(
+        [finding(.DerivedData, "/home/x/DD/App-abc", 16384, 2)],
+        [
+            bloodlet.scan.Skipped { path: "/home/x/DD/App-abc/Build/a", why: .Denied },
+            bloodlet.scan.Skipped { path: "/home/x/b", why: .InCloud },
+        ],
+    )
+    let out = render(r)
+    assert out.contains("at least 16.4 KB (16384 bytes)  Xcode DerivedData  [Regrows]")
+    assert out.contains("  At least this size: 2 things inside were not read. See Not scanned.\n")
+    assert out.contains("Not scanned: 2\n  /home/x/DD/App-abc/Build/a: permission denied\n  /home/x/b: only in iCloud\n")
+    assert out.contains("They are missing from the total, so the real size is larger.\n")
+}
+
+test "one unread thing is not called things" {
+    let out = render(report([finding(.DerivedData, "/p", 1, 1)], [bloodlet.scan.Skipped { path: "/p/a", why: .Denied }]))
+    assert out.contains("1 thing inside were not read")
+}
+
+test "a complete scan has no not-scanned section" {
+    let out = render(report([], []))
+    assert !out.contains("Not scanned")
+    assert out.contains("Findings: 0, 0 bytes (0 B)\n")
+}
+
+test "a report-only kind says so" {
+    let out = render(report([finding(.BloatedRepository, "/home/x/p/.git", 9000, 0)], []))
+    assert out.contains("Report only: Bloodlet never offers to remove this.\n")
+    assert !render(report([finding(.DerivedData, "/p", 1, 0)], [])).contains("Report only")
+}
+
+test "a name can't send terminal codes" {
+    let name = "/home/x/\u{1b}]0;owned\u{7}\u{9b}31m"
+    let f = finding(.DerivedData, name, 1, 0)
+    let hostile = bloodlet.Finding { reason: "saw $name", project: .Some(name.clone()), ..f }
+    let out = render(bloodlet.scan.Report { root: name.clone(), total: 1, findings: [hostile], skipped: [bloodlet.scan.Skipped { path: name.clone(), why: .Denied }] })
+    for c in out.chars() {
+        assert c != 0x1b && c != 0x07 && c != 0x9b
+    }
+    assert out.contains("/home/x/\\x1b]0;owned\\x07\\u{9b}31m")
+}
