@@ -3,4 +3,9 @@ Package {
     version: "0.1.0"
     entry: "bloodlet.main"
     toolchain: "0.0.23"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    // The body's shaders, and the two things macOS knows that pkg/ui doesn't report. See gore/host.blood.
+    ffi: Ffi { symbols: ["blood_mac_register_material", "objc_getClass", "sel_registerName", "objc_msgSend"] }
 }

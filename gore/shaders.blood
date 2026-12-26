@@ -1,0 +1,285 @@
+/// The Metal source of the body. `gore.blood` packs each quad's state and names every lane it uses.
+/// Colours are linear. Lengths are points of the 1280x800 layout.
+namespace bloodlet.gore.msl
+
+pub const ALL: str = r####"
+constant float3 VOID = float3(.0015,.0003,.0006), MURK = float3(.0040,.0006,.0006), DRIED = float3(.1022,.0048,.0027);
+constant float3 HOT = float3(.9823,.0630,.0319), FLARE = float3(1.,.1620,.0802), FLESH = float3(1.,.5210,.4072), BONE = float3(1.,.7991,.7011);
+constant float3 VEIN = float3(.1046,.0009,.0030), BLOOD = float3(.2122,.0,.0040), ARTERY = float3(.7758,.0006,.0176);
+
+#define MATERIAL(NAME) fragment QuadFOut NAME(QuadVOut in [[stage_in]], device const QuadInst *quads [[buffer(0)]], \
+    constant FrameUniforms &u [[buffer(1)]])
+// p: this pixel. px: one pixel's width. box: the quad's origin and size.
+#define PLACE device const QuadInst &q = quads[in.iid]; float2 vp = u.viewport_pt; float k = min(vp.x / 1280, vp.y / 800); \
+    float2 origin = (vp - float2(1280, 800) * k) * .5, p = (in.pt - origin) / k; \
+    float px = 1 / (k * u.scale); float4 box = float4((q.rect.xy - origin) / k, q.rect.zw / k);
+
+// Light added to what is behind, and how much of what is behind still shows.
+static QuadFOut over(float3 light, float through, float2 at) {
+    float n = fract(52.9829189f * fract(dot(at, float2(.06711056f, .00583715f)))) - .5f;
+    light = max(light + n / 255 * clamp(2.2f * sqrt(light), .0774f, 1.f), 0.f);
+    return QuadFOut { float4(light, 1 - through), float4(0, 0, 0, 1 - through) };
+}
+constant QuadFOut NOTHING = { float4(0), float4(0) };
+
+static float h21(float2 p) { p = fract(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+static float vnoise(float2 p) {
+    float2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
+    float4 x = fract((i.x + float4(0, 1, 0, 1)) * 123.34), y = fract((i.y + float4(0, 0, 1, 1)) * 456.21);
+    float4 s = x * (x + 45.32) + y * (y + 45.32), h = fract((x + s) * (y + s));
+    float2 e = mix(h.xz, h.yw, f.x); return mix(e.x, e.y, f.y);
+}
+static float fbm(float2 p, int octaves) {
+    float a = .5, s = 0;
+    for (int i = 0; i < octaves; i++) { s += a * vnoise(p); p = float2x2(1.6, 1.2, -1.2, 1.6) * p + 7.1; a *= .5; }
+    return s;
+}
+// A thin line where four octaves of noise cross .47. Stops as soon as the octaves left can't reach it.
+static float crease(float2 p, float w) {
+    float2x2 turn = float2x2(1.6, 1.2, -1.2, 1.6); float2 p1 = turn * p + 7.1, p2 = turn * p1 + 7.1;
+    float s = .5 * vnoise(p) + .25 * vnoise(p1);
+    if (s > .47 + w || s < .2825 - w) return 0;
+    s += .125 * vnoise(p2);
+    if (s > .47 + w || s < .4075 - w) return 0;
+    return smoothstep(w, .0, abs(s + .0625 * vnoise(turn * p2 + 7.1) - .47));
+}
+// One beat: a fast squeeze that decays, then a softer echo.
+static float pulse(float u) {
+    u = fract(u); float a = exp(-6.5 * u) * 1.4, b = exp(-40 * u);
+    // The echo is the same kick .30 later, so it reuses both powers.
+    return a * (1 - b) + (u > .30 ? .42 * 7.0287f * a * (1 - 162754.79f * b) : 0);
+}
+static float cov(float d, float px) { return saturate(.5 - d / px); }
+// Hard window light, as in the film's glass drop. n points at the viewer.
+static float pane(float2 r, float2 c, float2 h, float s) { float2 e = abs(r - c) - h; return smoothstep(s, -s, max(e.x, e.y)); }
+static float windows(float3 n) {
+    float2 r = 2 * n.z * n.xy, g = r - float2(-.47, -.16);
+    return pane(r, float2(-.50 + .10 * r.y, -.46), float2(.085, .34), .03)
+        + .55 * pane(r, float2(.46 - .10 * r.y, -.50), float2(.05, .30), .03) + .9 * exp(-dot(g, g) * 90);
+}
+
+// ---- The room: a dark glow that beats, and a web of capillaries ----
+
+MATERIAL(room_fs) {
+    PLACE
+    float2 v = p - float2(q.fill.xy) * 1000; float r2 = dot(v, v), phase = q.fill.z, squeeze = q.second_ink.x, reach = exp(-r2 / 150000);
+    float3 c = VOID + MURK * 2.4 * exp(-r2 / 170000) * (1 + 1.1 * squeeze);
+    if (reach > .03) {
+        float2 w = p * .0075 + .9 * float2(vnoise(p * .006 + 3), vnoise(p * .006 + 9));
+        float ridge = crease(w * 1.5, .015);
+        if (ridge > 0) c += DRIED * .55 * ridge * reach * (.35 + 1.3 * pulse(phase - sqrt(r2) * .0020));
+    }
+    return over(c, 0, in.pos.xy);
+}
+
+// ---- Vessels ----
+
+struct Tube { float d, w, s, x, beat; bool vein; };
+// How far a vessel's glow and shadow reach.
+constant float REACH = 36;
+static float fade(float d, float over) { float end = exp(-REACH / over); return saturate((exp(-max(d, 0.f) / over) - end) / (1 - end)); }
+// The nearest point of the curve a, m, e, found by Newton's method from the guess t.
+static Tube tube(float2 p, float2 a, float2 m, float2 e, float t, float w0, float w1, bool vein, float phase) {
+    float2 c1 = 2 * (m - a), c2 = a - 2 * m + e, at, dir;
+    for (int i = 0; i < 2; i++) {
+        at = a + t * (c1 + t * c2) - p; dir = c1 + 2 * t * c2;
+        t = saturate(t - dot(at, dir) / max(dot(dir, dir) + 2 * dot(at, c2), 1.f));
+    }
+    at = a + t * (c1 + t * c2) - p; dir = c1 + 2 * t * c2;
+    Tube b = { length(at), 1, 0, 0, 0, vein };
+    // Out of reach even at the height of a beat.
+    if (b.d > REACH + 1.35 * max(w0, w1)) return b;
+    float v0 = length(c1), v1 = length(c1 + c2), v2 = length(c1 + 2 * c2);
+    b.s = t * (v0 + t * ((2 * v1 - 1.5 * v0 - .5 * v2) + t * (2 * v0 + 2 * v2 - 4 * v1) / 3));
+    // The beat travels down the vessel as a bulge.
+    b.beat = pulse(phase - b.s * .0020); b.w = mix(w0, w1, t) * (1 + (vein ? .08 : .30) * b.beat);
+    b.d -= b.w; b.x = (at.x * dir.y - at.y * dir.x) / (length(dir) * b.w); return b;
+}
+// Red cells in three lanes. The middle lane runs fastest. flow is in cells and wraps at 25, where every lane has moved a whole number.
+static float3 cells(Tube b, float flow) {
+    float3 c = 0;
+    for (int l = -1; l <= 1; l++) {
+        float turn = b.vein ? (l == 0 ? 18 : 13) : (l == 0 ? 25 : 18), way = b.vein ? -1 : 1;
+        float at = b.s / 15 - way * flow * turn / 25 + l * .37 + 50, id = floor(at), h = h21(float2(fmod(id, turn), l * 3. + (b.vein ? 7 : 0)));
+        if (h < .16) continue;
+        float2 o = float2((fract(at) - .5 + (h - .5) * .35) * 15, (b.x - l * .52 - (h - .5) * .22) * b.w);
+        float a = (h - .5) * 2.2, cs = cos(a), sn = sin(a); o = float2(cs * o.x - sn * o.y, sn * o.x + cs * o.y);
+        float d = length(o / float2(4.3, 3 + h)), body = smoothstep(1.05, .85, d), dent = smoothstep(.65, .0, d);
+        float3 ink = b.vein ? mix(BLOOD * .9, ARTERY * .40, h) : mix(ARTERY * .85, HOT * .85, h * .7);
+        c = mix(c, ink * (1 - .55 * dent) + (b.vein ? 0 : .10) * smoothstep(.5, 0., length(o + float2(1.4, 1.2))), body);
+    }
+    return c;
+}
+static float glow(Tube b, float lit) {
+    return (.05 + (b.vein ? 0 : .16) * b.beat) * (.3 + .7 * saturate(lit)) * fade(b.d, 9);
+}
+static QuadFOut vessels(Tube art, float lit_a, Tube ven, float lit_v, float any, float flow, float px, float2 at) {
+    Tube b = art; float lit = lit_a; if (ven.d < art.d) { b = ven; lit = lit_v; }
+    float3 light = ARTERY * min(glow(art, lit_a) + glow(ven, lit_v), .34f);
+    float shade = 1 - .75 * fade(b.d, 10), in_ = cov(b.d, px);
+    if (in_ <= 0) return over(light, shade, at);
+    float x = clamp(b.x, -1.f, 1.f), rim = abs(x), wave = b.vein ? 0 : b.beat;
+    float3 v = VEIN * (b.vein ? .30 : .55) + ARTERY * .10 * wave, bl = cells(b, flow);
+    v = mix(v, bl, step(1e-5f, bl.r) * (1 - .5 * rim * rim));
+    v += (b.vein ? BLOOD * .9 : ARTERY * .75) * smoothstep(.68, 1., rim) * (.7 + .8 * wave) + .16 * smoothstep(.11, 0., abs(x + .52)) * (b.vein ? .5 : 1);
+    v *= (.55 + .55 * saturate(lit) + .2 * wave) * (1 - .35 * any * (1 - saturate(lit)));
+    return over(mix(light, v, in_), shade * (1 - in_), at);
+}
+// An artery out to one organ and a vein back.
+MATERIAL(vessel_fs) {
+    PLACE
+    uint bits = uint(float(q.border.x) + .5) - 1; float m = q.radii.x;
+    float2 lo = box.xy + m, hi = box.xy + box.zw - m, mid = select(lo, hi, bool2(bits & 1, bits & 2)), e = select(hi, lo, bool2(bits & 1, bits & 2));
+    float2 v = e - mid, n = float2(-v.y, v.x) * (bits & 4 ? 1 : -1); float per = 1 / dot(v, v), slack = (REACH + 14) * sqrt(per);
+    // Every organ's pair is the same two curves in the frame of v and n.
+    float2 f = float2(dot(p - mid, v), dot(p - mid, n)) * per;
+    if (f.x < .1 - slack || f.x > 1 + slack) return NOTHING;
+    float t = saturate((f.x - .1) / .9), bow = 2 * t * (1 - t); slack *= 1.2;
+    if (f.y > .20 * bow + .04 * t * t + slack || f.y < -.10 * bow - .04 * t * t - slack) return NOTHING;
+    float lit = q.fill.x, gone = q.fill.y, any = q.fill.z, phase = q.second_ink.x, flow = float(q.second_ink.y) + float(q.second_ink.z);
+    float2 a = mid + v * .10;
+    Tube ven = tube(p, a, mid + v * .52 - n * .10, e - n * .04, t, 8.5, 6 - 3 * gone, true, phase);
+    Tube art = tube(p, a, mid + v * .50 + n * .20, e + n * .04, t, 9.5, 7 - 4 * gone, false, phase);
+    if (min(art.d, ven.d) > REACH) return NOTHING;
+    return vessels(art, lit, ven, lit, any, flow, px, in.pos.xy);
+}
+// The great vessels at the top of the heart.
+MATERIAL(aorta_fs) {
+    PLACE
+    float r = (box.z - 126) / 1.5; float2 mid = float2(box.x + box.z * .5, box.y + box.w + .25 * r);
+    float phase = q.second_ink.x, flow = float(q.second_ink.y) + float(q.second_ink.z);
+    float2 a = mid + float2(-.12, -.5) * r, m = mid + float2(-.02, -1.75) * r, e = mid + float2(.62, -.5) * r;
+    float best = 1e9, t = 0;
+    for (int i = 0; i <= 6; i++) { float s = i / 6.; float2 c = mix(mix(a, m, s), mix(m, e, s), s) - p; float d = dot(c, c); if (d < best) { best = d; t = s; } }
+    Tube art = tube(p, a, m, e, t, 17, 14, false, phase);
+    Tube ven = tube(p, mid + float2(-.50, -.9) * r, mid + float2(-.55, -.7) * r, mid + float2(-.48, -.3) * r, .5, 12, 12, true, phase);
+    return vessels(art, .6, ven, .4, q.fill.z, flow, px, in.pos.xy);
+}
+
+// ---- Tissue ----
+
+// Lobes in units of the radius, three to an organ. z points at the viewer.
+constant float4 LOBE[24] = {
+    float4(-.30,.05,0,.78), float4(.42,-.12,.05,.60), float4(.92,-.26,-.05,.36),
+    float4(-.36,.24,0,.64), float4(.40,.30,.1,.52), float4(-.02,-.42,.05,.56),
+    float4(-.05,.38,0,.82), float4(.05,-.30,0,.66), float4(.22,-.80,-.05,.40),
+    float4(-.30,-.34,0,.60), float4(.12,.05,-.05,.52), float4(-.22,.46,0,.60),
+    float4(-.28,-.22,0,.70), float4(.34,-.20,.05,.70), float4(.06,.42,.1,.66),
+    float4(-.40,.10,0,.62), float4(.35,-.05,0,.66), float4(.80,.20,0,.36),
+    float4(-.50,-.18,0,.60), float4(.0,.18,.1,.64), float4(.55,-.10,0,.56),
+    float4(0,0,0,.84), float4(.42,.42,0,.46), float4(.66,.70,0,.30)
+};
+constant float4 HEART[6] = {
+    float4(-.26,-.02,.05,.66), float4(.32,-.08,0,.62), float4(.12,.46,.05,.50),
+    float4(.22,.84,0,.27), float4(-.46,-.54,-.12,.34), float4(.40,-.58,-.12,.33)
+};
+struct Flesh { constant float4 *lobe; int n; float r, blend, twist, ripple; float3 fq, ph; };
+// The distance to the surface in w, and its gradient. One evaluation gives the step and the normal.
+static float4 field(thread const Flesh &f, float3 q) {
+    float4 a = 0;
+    for (int j = 0; j < f.n; j++) {
+        float4 l = f.lobe[j] * f.r;
+        // The heart wrings itself: each lobe turns by its height.
+        float tw = f.twist * f.lobe[j].y; l.xz += tw * float2(l.z, -l.x);
+        float3 v = q - l.xyz; float len = max(length(v), 1e-3f), d = len - l.w;
+        if (j == 0) { a = float4(v / len, d); continue; }
+        float h = max(f.blend - abs(a.w - d), 0.f) / f.blend, w = a.w < d ? .5 * h : 1 - .5 * h;
+        a = float4(mix(a.xyz, v / len, w), min(a.w, d) - h * h * f.blend * .25);
+    }
+    if (f.ripple > 0) {
+        float3 s, c; s = sincos(q * f.fq + f.ph, c);
+        a += f.ripple * float4(c.x * s.y * s.z * f.fq.x, s.x * c.y * s.z * f.fq.y, s.x * s.y * c.z * f.fq.z, s.x * s.y * s.z);
+    }
+    return a;
+}
+// The surface facing the viewer. The view is straight on, so only z is unknown, and from in front of the lobes Newton's method closes in on it.
+static float3 facing(thread const Flesh &f, float2 q) {
+    float z = 0; float4 a = 0;
+    for (int j = 0; j < f.n; j++) {
+        float3 l = f.lobe[j].xyz * f.r; float w = f.lobe[j].w * f.r + f.blend * .4; float2 v = q - l.xy;
+        z = max(z, l.z + sqrt(max(w * w - dot(v, v), 0.f)));
+    }
+    for (int i = 0; i < 3; i++) { a = field(f, float3(q, z)); z -= a.w / max(a.z, .25f); }
+    return normalize(float3(a.xy, max(a.z, 0.f)));
+}
+
+MATERIAL(organ_fs) {
+    PLACE
+    float R = (box.z * .5 - 4) / 1.42, seen = max(float(q.fill.w), 1e-3f); float2 v = p - (box.xy + box.zw * .5);
+    float hov = q.fill.x / seen, level = q.fill.y / seen, beat = q.fill.z / seen, cut = q.second_ink.x, rem = q.second_ink.y, any = q.second_ink.z;
+    uint shape = uint(float(q.border.x) + .5) - 1; float turn = float(q.radii.x) * 6.2831853, seed = .37 + shape * .71, l = length(v);
+    if (l > R * 1.42 + 4) return NOTHING;
+    float slack = smoothstep(.40, 1., cut), dead = slack * step(rem, .4f), r = R * (1 + .035 * beat + .035 * hov) * mix(1.f, rem, slack);
+    // Tissue swells across before it swells along, so a beat never looks like a zoom. Dead tissue slumps.
+    float2 fit = float2(1 - .020 * beat, (1 + .012 * beat) * (1 + .35 * dead));
+    Flesh f = { LOBE + shape * 3, 3, r, r * .30f, 0, R * (.04f + .05f * dead), float3(.11, .13, .10) * 26 / R, float3(seed, seed * 2, 0) };
+    float edge = field(f, float3(v * fit, 0)).w, in_ = cov(edge, px);
+    float3 light = ARTERY * .07 * exp(-max(edge, 0.f) / 9) * (1 + beat) * smoothstep(4., -.30 * R, l - R * 1.42);
+    if (in_ <= 0) return over(light * seen, 1, in.pos.xy);
+    float3 n = facing(f, v * fit); float fres = 1 - n.z;
+
+    float top = 1e5, bottom = -1e5;
+    for (int j = 0; j < 3; j++) { float4 b = f.lobe[j]; top = min(top, (b.y - b.w) * r); bottom = max(bottom, (b.y + b.w) * r); }
+    float full = level * (1 - smoothstep(.30, .92, cut)); bool part = full > .004 && full < .996;
+    float y = v.y - mix(bottom + 3, top - 4, full);
+    if (part) y -= sin(p.x * .055 + 3 * turn + seed * 5) * 1.6 + sin(p.x * .021 - 2 * turn) * 1.8;
+    float wet = smoothstep(-px, px, y), vs = crease(v / R * 2.3 + seed * 13, .028) * n.z;
+    // Empty: thin dark glass. The vessels show through it.
+    float3 body = VEIN * .10 + ARTERY * .42 * pow(fres, 2.4f) + VEIN * .20 * pow(fres, .9f) + BLOOD * .45 * vs; float through = .30 * (1 - wet), mk = .47;
+    if (wet > 0 || dead > 0) {
+        // Full: blood lit from inside, turning over slowly.
+        float2 sw = v * .020 + seed * 9, drift = .24 * float2(cos(turn), sin(turn));
+        mk = fbm(sw + 1.2 * float2(fbm(sw + drift, 2), fbm(sw + 4 - drift, 2)), 3) * 1.07;
+        float3 liquid = mix(BLOOD * .75, ARTERY * .80, saturate(mk * 1.5 - .28)) * (.62 + .38 * n.z) + ARTERY * (.75 * fres * fres + .10 * beat);
+        body = mix(body, mix(liquid, VEIN * .55, vs * .6), wet);
+    }
+    if (part) body += FLARE * .75 * smoothstep(2.4, .2, abs(y)) * (.5 + .5 * n.z);
+    if (full > .004 && y <= 0) body += ARTERY * .16 * exp(y / 16);
+    float shy = any * (1 - hov);
+    body = body * (1 - .45 * shy) + ARTERY * .10 * hov; through *= 1 - .45 * shy;
+    body = mix(body, DRIED * .20 * (.6 + mk), dead * .85); through *= 1 - dead * .85;
+    float spec = windows(n) * (1 - .8 * dead) * (1 - .5 * shy);
+    if (cut > 0) {
+        // One bone line crosses the organ, opens, drains and closes slack.
+        float2 c = float2(v.x + .35 * v.y, v.y - .35 * v.x) / 1.06; float len = R * .95, ay = abs(c.y);
+        float line = step(-len, c.x) * step(c.x, (smoothstep(0., .18, cut) * 2 - 1) * len) * smoothstep(1.7, .4, ay) * (1 - smoothstep(.20, .32, cut));
+        float lens = r * .20 * smoothstep(.20, .36, cut) * (1 - smoothstep(.70, .96, cut)) * saturate(1 - c.x * c.x / (r * r));
+        float gash = smoothstep(lens + 1.5, lens - 2.5, ay) * step(.5f, lens);
+        body = mix(body, mix(ARTERY * .75, VEIN * .35, saturate((lens - ay) / max(lens, 1.f))), gash); through *= 1 - gash; spec *= 1 - gash;
+        body += FLESH * .30 * smoothstep(2.5, 0., abs(ay - lens)) * step(1.5f, lens) + BONE * line * 1.2;
+    }
+    body += spec * .62;
+    return over(mix(light, body + light * through, in_) * seen, 1 - in_ * (1 - through) * seen, in.pos.xy);
+}
+
+MATERIAL(heart_fs) {
+    PLACE
+    float R = (box.z * .5 - 4) / 1.25, any = q.fill.x, squeeze = q.fill.y; float2 v = p - (box.xy + box.zw * .5); float l = length(v);
+    if (l > R * 1.25 + 4) return NOTHING;
+    float r = R * (1 - .055 * squeeze); Flesh f = { HEART, 6, r, r * .22f, -.16f * squeeze, 0, 0, 0 };
+    float edge = field(f, float3(v, 0)).w, in_ = cov(edge, px);
+    float3 light = ARTERY * .07 * exp(-max(edge, 0.f) / 9) * (1 + squeeze) * smoothstep(4., -.30 * R, l - R * 1.25);
+    if (in_ <= 0) return over(light, 1, in.pos.xy);
+    float3 n = facing(f, v);
+    // Muscle: opaque, grained along the twist, with its own small vessels.
+    float2 mp = float2(v.x + v.y * .45, v.y - v.x * .3) / R, mc = v / R - float2(.02, .06);
+    float grain = fbm(float2(mp.x * 9, mp.y * 1.6), 4), cor = crease(mp * 2.1 + 7, .030);
+    float bz = normalize(n + float3((grain - .5) * .22, (grain - .5) * .10, 0)).z;
+    float3 m = mix(VEIN * .55, BLOOD * .85, grain * 1.2 * n.z) + ARTERY * (.55 * pow(1 - saturate(bz), 2.2f) + .10 * squeeze);
+    m = mix(m, ARTERY * .55, cor * .55 * n.z) * (1 - .55 * exp(-dot(mc, mc) * 4.5));
+    m = m * (1 - .25 * any) + windows(n) * .42;
+    return over(mix(light, m, in_), 1 - in_, in.pos.xy);
+}
+
+// A drip from an opened organ: the film's glass drop, dark with a bright rim.
+MATERIAL(drip_fs) {
+    PLACE
+    float r = q.radii.x, fall = q.fill.x; float2 v = p - (box.xy + box.zw * .5);
+    if (v.y < 0) v.y *= mix(.8, .38, fall);
+    float d = length(v); float3 light = ARTERY * .06 * exp(-max(d - r, 0.f) / 14) * smoothstep(box.z * .5, box.z * .3, d); float in_ = cov(d - r, px);
+    if (in_ <= 0) return over(light, 1, in.pos.xy);
+    float3 n = float3(v / r, sqrt(max(1 - dot(v, v) / (r * r), 0.f))); float f = 1 - n.z;
+    float3 c = mix(mix(VEIN * .42, BLOOD * .75, smoothstep(.05, .6, f)), ARTERY, smoothstep(.42, .95, f) * 1.25) + ARTERY * .33 * pow(saturate(n.y), 2.5f);
+    return over(mix(light, c * 1.4 + windows(n) * .8, in_), 1 - in_, in.pos.xy);
+}
+"####

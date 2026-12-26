@@ -1,0 +1,64 @@
+/// The body without shaders. Plain shapes in the film's colours that show the same state: size,
+/// level, focus, and what has been cut.
+namespace bloodlet.gore
+
+/// `hex` with `light` of its brightness left. Darkening keeps it opaque, so nothing shows through.
+fn ink(hex: u32, light: f32, a: f32) -> ui.Color { let c = ui.Color.from_rgb(hex, 1.0)
+    ui.Color { r: c.r * light, g: c.g * light, b: c.b * light, a }
+}
+fn Fit.pt(f: Fit, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: f.x + x * f.k, y: f.y + y * f.k } }
+fn disc(f: Fit, at: Spot, fill: ui.Color, border_w: f32, border_color: ui.Color) -> ui.PaintRect {
+    ui.PaintRect { at: f.around(at, at.r), radius: at.r * f.k, fill, border_w, border_color }
+}
+
+fn Body.paint_flat<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
+    let window = v.vp()
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, window.w, window.h), fill: ink(0x050102, 1.0, 1.0) })
+    v.canvas("vessels", window) { mut c, _t =>
+        for o in organs {
+            if o.opacity < 1.0 { continue }
+            let shy = 1.0 - 0.5 * b.hush * (1.0 - o.lit)
+            for side in 0..2u64 {
+                let bow: f32 = if side == 0 { 0.16 } else { -0.08 }
+                let (dx, dy) = (o.at.x - b.heart.x, o.at.y - b.heart.y)
+                c.quad_bezier(
+                    f.pt(b.heart.x, b.heart.y), f.pt(b.heart.x + dx * 0.5 - dy * bow, b.heart.y + dy * 0.5 + dx * bow), f.pt(o.at.x, o.at.y),
+                    ui.canvas.StrokeStyle { width: (if side == 0 { 7.0 } else { 5.0 }) * f.k, ink: ink(if side == 0 { 0xB6261A } else { 0x5A0F09 }, shy, 1.0) },
+                )
+            }
+        }
+    }
+    v.stack("tissue", ui.Box.fill()) { mut v =>
+        for o in organs { o.paint_flat(mut v, f, b.hush) }
+        let at = Spot { r: b.heart.r * (1.0 - 0.04 * squeeze(b.pulse.phase)), ..b.heart }
+        let _ = v.paint_rect(disc(f, at, ink(0x720D0D, 1.0, 1.0), 2.0, ink(0xE40224, 1.0, 1.0)))
+    }
+}
+
+/// Rows a level is built from, since a rectangle can't be clipped to a circle.
+const ROWS: u64 = 16
+fn Organ.paint_flat<Msg>(o: Organ, mut v: ui.View<Msg>, f: Fit, hush: f32) {
+    let a = std.num.clamp(o.opacity, 0.0, 1.0)
+    let light = 1.0 - 0.70 * hush * (1.0 - o.lit)
+    if a <= 0.0 { return }
+    let shrink = ease(0.40, 1.0, o.cut)
+    let at = Spot { r: o.at.r * (1.0 - shrink * (1.0 - o.left)), ..o.at }
+    let level = o.level * (1.0 - ease(0.30, 0.92, o.cut))
+    let _ = v.paint_rect(disc(f, at, ink(0x0D0202, light, a), 0.0, ui.Color.clear()))
+    if level > 0.996 {
+        let _ = v.paint_rect(disc(f, at, ink(0xB6261A, light, a), 0.0, ui.Color.clear()))
+    } else if level > 0.004 {
+        // Each row spans an equal angle, so rows are thin where the circle turns fastest.
+        let turn = std.f32.acos(1.0 - 2.0 * level) / ROWS.to_f32()
+        for j in 0..ROWS {
+            let k = j.to_f32()
+            let (low, high) = (at.r * std.f32.cos(turn * k), at.r * std.f32.cos(turn * (k + 1.0)))
+            let half = at.r * std.f32.sin(turn * (k + 0.5))
+            let _ = v.paint_rect(ui.PaintRect { at: f.rect(at.x - half, at.y + high, half * 2.0, low - high), fill: ink(0xB6261A, light, a) })
+        }
+    }
+    let _ = v.paint_rect(disc(f, at, ui.Color.clear(), if o.lit > 0.5 { 3.0 } else { 1.5 }, ink(if o.left < 0.4 && o.cut > 0.9 { 0x5A0F09 } else { 0xFD4732 }, light, a)))
+    if o.cut > 0.0 && o.cut < 1.0 {
+        let _ = v.paint_rect(ui.PaintRect { at: f.rect(at.x - at.r, at.y - 1.0, at.r * 2.0 * ease(0.0, 0.18, o.cut), 2.0), fill: ink(0xFFE7DA, light, a) })
+    }
+}
