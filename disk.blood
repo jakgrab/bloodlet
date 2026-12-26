@@ -1,0 +1,256 @@
+/// The only way the rest of Bloodlet looks at a disk while scanning.
+///
+/// `Disk` has no operation that writes, so code that needs only `Disk` can't change anything.
+/// `Disk.Live` reads the Mac. Tests use `Disk.Memory`, on top of `std.sys.MemFs`.
+namespace bloodlet
+
+/// One thing in a folder, described without opening it.
+pub struct Entry {
+    pub name: str
+    pub kind: std.sys.FileKind
+    pub id: std.sys.FileId
+    /// Names this file has. Above 1, its blocks are shared with another path.
+    pub links: u64 = 1
+    /// The file's length. Not the space it uses.
+    pub len: u64 = 0
+    /// Bytes of disk blocks, as `du` counts them.
+    pub allocated: u64 = 0
+    pub modified: std.time.Timestamp
+    /// The contents live in iCloud only. Opening it would download them.
+    pub in_cloud: bool = false
+    /// Another volume is mounted here, or would be if it were opened.
+    pub mount: bool = false
+}
+
+pub fn Entry.is_dir(e: Entry) -> bool { e.kind is .Dir }
+pub fn Entry.is_file(e: Entry) -> bool { e.kind is .File }
+
+/// Why something was not read.
+@derive(std.Eq, std.Show, Copy)
+pub enum Unread {
+    Denied
+    /// It was there when its folder was listed, and is gone or replaced now.
+    Changed
+    OtherVolume
+    InCloud
+    Symlink
+    NotAFolder
+    /// Its name isn't UTF-8, so no path can name it.
+    BadName
+    TooLarge
+    Failed { errno: i32 }
+}
+
+pub fn Unread.words(why: Unread) -> str {
+    match why {
+        .Denied => "permission denied",
+        .Changed => "changed or disappeared during the scan",
+        .OtherVolume => "on another volume",
+        .InCloud => "only in iCloud",
+        .Symlink => "a symlink, which Bloodlet never follows",
+        .NotAFolder => "not a folder",
+        .BadName => "its name isn't valid UTF-8",
+        .TooLarge => "too large",
+        .Failed { errno } => "system error $errno",
+    }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct ReadError { pub why: Unread }
+
+/// Something in a folder that couldn't be described, so its size is unknown.
+pub struct Gap {
+    /// Readable, but not always the exact name.
+    pub name: str
+    pub why: Unread
+}
+
+pub struct Listing {
+    /// Sorted by name.
+    pub entries: Vec<Entry>
+    pub gaps: Vec<Gap>
+}
+
+pub shareable service Disk {
+    /// Describes `path` itself. A symlink is described as a symlink. `name` holds the whole path.
+    fn look(path: str) -> Entry fails { ReadError }
+    /// Lists the folder at `path`, if it is still the folder `id`.
+    fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError }
+    /// The text of the small file `name` in the folder at `dir`, up to `MAX_TEXT` bytes. Never
+    /// follows a symlink and never downloads from iCloud.
+    fn read_text(dir: str, name: str) -> str fails { ReadError }
+}
+
+pub const MAX_TEXT: u64 = 65_536
+priv const BULK_CHUNK: u64 = 65_536
+/// `SF_DATALESS` in `<sys/stat.h>`.
+priv const SF_DATALESS: u32 = 0x4000_0000
+/// macOS's value, from `<sys/fcntl.h>`. `std` doesn't export one.
+priv const O_NOFOLLOW: i32 = 0x100
+
+priv fn unread_of(errno: i32) -> Unread {
+    if errno == std.os.EACCES || errno == std.os.EPERM { return .Denied }
+    if errno == std.os.ENOENT { return .Changed }
+    if errno == std.os.ELOOP { return .Symlink }
+    if errno == std.os.ENOTDIR { return .NotAFolder }
+    .Failed { errno }
+}
+
+priv fn entry_of(name: str, st: std.sys.CStat) -> Entry {
+    let meta = std.sys.stat_meta(st)
+    Entry {
+        name: name.clone(),
+        kind: meta.kind,
+        id: std.sys.FileId { dev: meta.dev, low: meta.inode },
+        links: meta.nlink,
+        len: meta.len,
+        allocated: std.num.max(std.sys.stat_blocks(st), 0i64).to_u64() * 512,
+        modified: meta.modified,
+        in_cloud: (std.sys.stat_flags(st) & SF_DATALESS) != 0,
+    }
+}
+
+/// Opens the folder at `path`, refusing it unless it is still the folder `id`.
+priv fn open_folder(path: str, id: std.sys.FileId) -> std.os.DirFd needs { std.os.Libc } fails { ReadError } {
+    let dir = try { std.os.DirFd.open_path_bytes(path, false)? } catch {
+        std.os.Errno { code } => fail ReadError { why: unread_of(code) },
+    }
+    errdefer std.os.DirFd.close_quiet(move dir)
+    let st = try { dir.borrow().fstat()? } catch {
+        std.os.Errno { code } => fail ReadError { why: unread_of(code) },
+    }
+    if std.sys.stat_dev(st) != id.dev { fail ReadError { why: .OtherVolume } }
+    if std.sys.stat_ino(st) != id.low { fail ReadError { why: .Changed } }
+    dir
+}
+
+/// Describes the entry `raw_name` with a call of its own, for what a bulk record leaves out.
+priv fn stat_into(dir: std.os.DirFd, raw_name: [u8], mut out: Listing) needs { std.os.Libc } {
+    let name = try { std.text.from_utf8_slice(raw_name)? } catch {
+        std.Malformed { .. } => {
+            out.gaps.push(Gap { name: std.text.from_utf8_lossy(raw_name), why: .BadName })
+            return
+        },
+    }
+    try {
+        let st = dir.fstatat_bytes(raw_name, std.os.AT_SYMLINK_NOFOLLOW)?
+        out.entries.push(entry_of(name, st))
+    } catch {
+        std.os.Errno { code } => out.gaps.push(Gap { name, why: unread_of(code) }),
+    }
+}
+
+/// Adds every record of one `getattrlistbulk` chunk to `out`.
+///
+/// `walk.list_dir_raw` reads the same records, but drops one it can't decode and hides link
+/// counts. A scan has to report the first and needs the second to match `du`.
+priv fn take_chunk(dir: std.os.DirFd, dev: u64, buf: std.bytes.Bytes, count: u64, mut out: Listing) needs { std.os.Libc } fails { ReadError } {
+    let raw = buf.view_of()
+    let at: u64 = 0
+    for _ in 0..count {
+        match walk.bulk_decode_rec(raw, at, dev) {
+            .Truncated => fail ReadError { why: .Failed { errno: std.os.EINVAL } },
+            .DotSkip { rec_end } => at = rec_end,
+            .Malformed { rec_end } => {
+                at = rec_end
+                out.gaps.push(Gap { name: "(unnamed)", why: .Failed { errno: std.os.EINVAL } })
+            },
+            .Entry { rec_end, noff, raw_len, entry_err, ret_cmn, has_objtype, objtype, has_fileid, ret_file, ino, nlink, mtime_ns, st_fl, mnt_status, dsize, asize, .. } => {
+                at = rec_end
+                let raw_name = raw[noff..noff + raw_len]
+                let kind = walk.darwin_objtype_kind(objtype)
+                let sized = kind is .Dir || (ret_file & walk.DARWIN_FILE_ATTRS_REQUIRED) == walk.DARWIN_FILE_ATTRS_REQUIRED
+                let dated = (ret_cmn & walk.DARWIN_ATTR_CMN_MODTIME) != 0
+                let name = std.text.from_utf8_slice(raw_name) ?? ""
+                if entry_err != 0 || !has_objtype || !has_fileid || !sized || !dated || name.is_empty() {
+                    stat_into(dir, raw_name, mut out)
+                    continue
+                }
+                out.entries.push(Entry {
+                    name, kind,
+                    id: std.sys.FileId { dev, low: ino },
+                    links: nlink.to_u64(),
+                    len: asize,
+                    allocated: dsize,
+                    modified: std.time.Timestamp { ns: mtime_ns },
+                    in_cloud: (st_fl & SF_DATALESS) != 0,
+                    mount: mnt_status != 0,
+                })
+            },
+        }
+    }
+}
+
+/// Lists a folder on a volume that can't answer a bulk read, one stat per entry.
+priv fn list_slowly(dir: std.os.DirFd, mut out: Listing) needs { std.os.Libc } fails { std.os.Errno } {
+    let buf = std.bytes.Bytes.new()
+    let cursor = std.os.DirCursor.new()
+    while cursor.next(dir, mut buf, BULK_CHUNK)? is .Some(found) {
+        let raw_name = std.bytes.Bytes.new()
+        raw_name.push_bytes(buf.view_of()[found.name_off..found.name_off + found.name_len])
+        stat_into(dir, raw_name, mut out)
+    }
+}
+
+priv fn list_folder(dir: std.os.DirFd, dev: u64) -> Listing needs { std.os.Libc, walk.DarwinBulkSys } fails { ReadError } {
+    let out = Listing { entries: [], gaps: [] }
+    let buf = std.bytes.Bytes.new()
+    try {
+        match walk.bulk_try_first_chunk(dir, .Metadata, mut buf, BULK_CHUNK)? {
+            .Unsupported => list_slowly(dir, mut out)?,
+            .Count(first) => {
+                let count = first
+                while count > 0 {
+                    take_chunk(dir, dev, buf, count.to_u64(), mut out)?
+                    count = walk.bulk_read_dir_chunk(dir, .Metadata, mut buf, BULK_CHUNK)?
+                }
+            },
+        }
+    } catch {
+        std.os.Errno { code } => fail ReadError { why: unread_of(code) },
+        ReadError { why } => fail ReadError { why },
+    }
+    out.entries.sort_by { a, b => std.Ord.cmp(a.name, b.name) }
+    out
+}
+
+/// The real disk.
+pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
+    fn look(path: str) -> Entry fails { ReadError } {
+        let cwd = std.os.DirFd.from_raw(std.os.AT_FDCWD)
+        let st = try cwd.fstatat(path, std.os.AT_SYMLINK_NOFOLLOW)
+        let _ = std.os.DirFd.into_raw(move cwd)
+        match st {
+            .Ok(found) => entry_of(path, found),
+            .Err(e) => fail ReadError { why: unread_of(e.code) },
+        }
+    }
+
+    fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError } {
+        let dir = open_folder(path, id)?
+        defer std.os.DirFd.close_quiet(move dir)
+        list_folder(dir, id.dev)?
+    }
+
+    fn read_text(dir: str, name: str) -> str fails { ReadError } {
+        try {
+            let parent = std.os.DirFd.open_path_bytes(dir, false)?
+            defer std.os.DirFd.close_quiet(move parent)
+            let found = entry_of(name, parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+            if found.in_cloud { fail ReadError { why: .InCloud } }
+            if !found.is_file() { fail ReadError { why: if found.kind is .Symlink { .Symlink } else { .Failed { errno: std.os.EINVAL } } } }
+            if found.len > MAX_TEXT { fail ReadError { why: .TooLarge } }
+            let fd = parent.open_at_bytes(name, std.os.O_RDONLY | O_NOFOLLOW | std.os.O_NONBLOCK, 0)?
+            defer std.os.close_quiet(move fd)
+            let text = std.bytes.Bytes.new()
+            while text.read_from_fd(fd, MAX_TEXT)? > 0 {
+                if text.len() > MAX_TEXT { fail ReadError { why: .TooLarge } }
+            }
+            text.to_str()?
+        } catch {
+            std.os.Errno { code } => fail ReadError { why: unread_of(code) },
+            std.Malformed { .. } => fail ReadError { why: .Failed { errno: std.os.EINVAL } },
+            ReadError { why } => fail ReadError { why },
+        }
+    }
+}

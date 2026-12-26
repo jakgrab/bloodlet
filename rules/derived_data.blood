@@ -1,0 +1,4 @@
+/// Xcode DerivedData. The plan is in `features/x.md`.
+namespace bloodlet.rules.derived_data
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

@@ -1,0 +1,4 @@
+/// Local snapshots and iCloud copies. The plan is in `features/scan-hidden-space.md`.
+namespace bloodlet.rules.hidden_space
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

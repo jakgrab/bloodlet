@@ -1,0 +1,4 @@
+/// Playwright, Puppeteer and Cypress. The plan is in `features/scan-test-browsers.md`.
+namespace bloodlet.rules.test_browsers
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

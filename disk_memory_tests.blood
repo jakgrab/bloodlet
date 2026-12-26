@@ -1,0 +1,44 @@
+/// `Disk` answered from `std.sys.MemFs`, for tests that need a whole tree but no real files.
+namespace bloodlet
+
+/// `MemFs` has no blocks, so each file uses its length rounded up to whole 4 KiB blocks.
+pub layer Disk.Memory: Disk needs { std.sys.Fs } {
+    fn look(path: str) -> Entry fails { ReadError } { memory_entry(path, path)? }
+
+    fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError } {
+        let own = memory_entry(path, path)?
+        if own.kind is .Symlink { fail ReadError { why: .Symlink } }
+        if own.id != id { fail ReadError { why: .Changed } }
+        let out = Listing { entries: [], gaps: [] }
+        let found = try { std.sys.Fs.list(path)? } catch {
+            std.sys.IoError { .. } => fail ReadError { why: .Denied },
+        }
+        for item in found { out.entries.push(memory_entry("$path/${item.name}", item.name)?) }
+        out.entries.sort_by { a, b => std.Ord.cmp(a.name, b.name) }
+        out
+    }
+
+    fn read_text(dir: str, name: str) -> str fails { ReadError } {
+        let found = memory_entry("$dir/$name", name)?
+        if !found.is_file() { fail ReadError { why: .Symlink } }
+        if found.len > MAX_TEXT { fail ReadError { why: .TooLarge } }
+        try { std.sys.Fs.read_text("$dir/$name")? } catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => fail ReadError { why: .Denied },
+        }
+    }
+}
+
+priv fn memory_entry(path: str, name: str) -> Entry needs { std.sys.Fs } fails { ReadError } {
+    let st = try { std.sys.Fs.stat(path)? } catch {
+        std.sys.IoError { .. } => fail ReadError { why: .Changed },
+    }
+    Entry {
+        name: name.clone(),
+        kind: st.kind,
+        id: std.sys.FileId { dev: st.dev, low: st.inode },
+        links: st.nlink,
+        len: st.len,
+        allocated: if st.kind is .File { (st.len + 4095) / 4096 * 4096 } else { 0 },
+        modified: st.modified,
+    }
+}

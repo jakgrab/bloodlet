@@ -1,0 +1,4 @@
+/// Android and iOS development. The plan is in `features/scan-mobile.md`.
+namespace bloodlet.rules.mobile
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }
