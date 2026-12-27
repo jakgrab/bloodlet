@@ -491,9 +491,9 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             regrowth: .Downloaded { by: "Xcode's platform settings" },
         },
         .OrphanSimulator => KindFacts {
-            label: "Simulator without a runtime", class: .Regrows, action: .Some(.Tool(.Simctl)),
+            label: "Simulator without a runtime", class: .Review, action: .Some(.Tool(.Simctl)),
             made_by: "Xcode, for a runtime that is gone",
-            if_removed: "Nothing changes. It can't start",
+            if_removed: "The apps and data inside it are gone",
             regrowth: .Rebuilt { by: "Xcode, if you add the runtime again. Its old data doesn't return" },
         },
         .AndroidSystemImage => KindFacts {
@@ -527,7 +527,7 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             regrowth: .Downloaded { by: "the test tool's install command" },
         },
         .AbandonedTestBrowsers => KindFacts {
-            label: "Test browsers no project uses", class: .Regrows, action: .Some(.Trash),
+            label: "Test browsers no project uses", class: .Review, action: .Some(.Trash),
             made_by: "Playwright, Puppeteer or Cypress",
             if_removed: "Tests can't run until you install browsers again",
             regrowth: .Downloaded { by: "the test tool's install command" },
@@ -545,9 +545,9 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             regrowth: .Downloaded { by: "the version manager, when it needs them again" },
         },
         .LocalSnapshot => KindFacts {
-            label: "Time Machine local snapshot", class: .Review, action: .Some(.Tool(.TimeMachine)),
+            label: "Time Machine local snapshot", class: .Review, action: .None,
             made_by: "Time Machine",
-            if_removed: "You can't restore files from that moment",
+            if_removed: "Bloodlet never removes this. macOS clears it when space runs low",
             regrowth: .Never,
         },
         .ICloudCopy => KindFacts {
