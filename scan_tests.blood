@@ -17,7 +17,7 @@ priv fn text(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError 
 }
 
 test "totals add up allocated bytes of everything under the root" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/a", 1)?
         file("/r/d/b", 5000)?
         file("/r/d/e/c", 4096)?
@@ -31,7 +31,7 @@ test "totals add up allocated bytes of everything under the root" {
 }
 
 test "a file with two names counts once" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/a", 4096)?
         file("/r/d/other", 4096)?
         std.sys.Fs.link_os(std.path.OsPath.from_str("/r/a"), std.path.OsPath.from_str("/r/d/b"))?
@@ -41,7 +41,7 @@ test "a file with two names counts once" {
 }
 
 test "a symlink is counted as itself and never followed" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/a", 4096)?
         file("/outside/big", 100_000)?
         std.sys.Fs.symlink("/outside", "/r/to_folder")?
@@ -54,7 +54,7 @@ test "a symlink is counted as itself and never followed" {
 }
 
 test "the root must be a folder" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/a", 1)?
         std.sys.Fs.symlink("/r", "/link")?
         assert (try scan("/link", HOME)).err() == .Some(bloodlet.ReadError { why: .Symlink })
@@ -79,7 +79,7 @@ priv fn xcode_tree() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "findings are the claimed folders, largest first, and never exceed the total" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         xcode_tree()?
         let r = scan(HOME, HOME)?
         assert r.total == 16384 + 4096 + 8192 + 4096 + 4096
@@ -103,7 +103,7 @@ test "findings are the claimed folders, largest first, and never exceed the tota
 }
 
 test "a finding records what stood there, so removal can check it again" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         xcode_tree()?
         let r = scan(HOME, HOME)?
         let seen = bloodlet.Disk.look("$DD/App-$SUFFIX")?
@@ -112,7 +112,7 @@ test "a finding records what stood there, so removal can check it again" {
 }
 
 test "scanning the DerivedData folder itself finds the same things" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         xcode_tree()?
         let r = scan(DD, HOME)?
         assert r.total == 16384 + 4096 + 8192 + 4096
@@ -122,7 +122,7 @@ test "scanning the DerivedData folder itself finds the same things" {
 }
 
 test "the root itself may be a finding" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         xcode_tree()?
         let r = scan("$DD/App-$SUFFIX", HOME)?
         assert r.total == 16384
@@ -133,7 +133,7 @@ test "the root itself may be a finding" {
 }
 
 test "nothing inside a claimed folder is judged, so findings never overlap" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         xcode_tree()?
         text("$DD/App-$SUFFIX/Build/Inner-$SUFFIX/info.plist", PLIST)?
         let r = scan(HOME, HOME)?
@@ -144,7 +144,7 @@ test "nothing inside a claimed folder is judged, so findings never overlap" {
 }
 
 test "a project folder can be anywhere when its plist says what it is" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         text("/home/x/Moved/App-$SUFFIX/info.plist", PLIST)?
         let r = scan(HOME, HOME)?
         assert r.findings.len() == 1
@@ -154,7 +154,7 @@ test "a project folder can be anywhere when its plist says what it is" {
 }
 
 test "a name that looks right is not proof" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("$DD/Fake-$SUFFIX/Build/a", 1)?
         text("$DD/Other-$SUFFIX/info.plist", "<key>Other</key><string>x</string>")?
         text("/home/x/Moved/Fake-$SUFFIX/info.plist", "nothing")?
@@ -165,7 +165,7 @@ test "a name that looks right is not proof" {
 }
 
 test "an info.plist that can't be read is a guess only in the default place" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("$DD/App-$SUFFIX/info.plist", 70_000)?
         file("/home/x/Moved/App-$SUFFIX/info.plist", 70_000)?
         let r = scan(HOME, HOME)?
@@ -177,7 +177,7 @@ test "an info.plist that can't be read is a guess only in the default place" {
 }
 
 test "a claim on a protected path is dropped when the kind has an action" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         text("/home/x/proj/.git/App-$SUFFIX/info.plist", PLIST)?
         text("/home/x/proj/build/App-$SUFFIX/info.plist", PLIST)?
         let r = scan("/home/x/proj", HOME)?
@@ -252,7 +252,7 @@ priv fn reasons(r: Report) -> Vec<str> {
 }
 
 test "when two rules claim the same folder the first wins" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/victim/x", 1)?
         let r = scan_with("/r", HOME, [rule("a", victim_as_cache), rule("b", victim_as_log)])?
         assert r.findings.len() == 1
@@ -262,7 +262,7 @@ test "when two rules claim the same folder the first wins" {
 }
 
 test "a later rule can claim another thing in the same folder" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/box/a", 1)?
         file("/r/box/b", 5000)?
         file("/r/box/c", 1)?
@@ -275,7 +275,7 @@ test "a later rule can claim another thing in the same folder" {
 }
 
 test "an inside claim and a whole claim never both stand" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/box/a", 1)?
         let first = scan_with("/r", HOME, [rule("x", box_inside_then_whole)])?
         assert reasons(first) == ["inside"]
@@ -285,7 +285,7 @@ test "an inside claim and a whole claim never both stand" {
 }
 
 test "an inside claim needs a plain file or folder that is there" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/r/box/file", 1)?
         file("/r/box/dir/x", 5000)?
         file("/r/box/target", 1)?
@@ -298,7 +298,7 @@ test "an inside claim needs a plain file or folder that is there" {
 }
 
 test "a rule may read one file, and the scanner says when it can't" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         text("/r/k1/note.txt", "hello")?
         file("/r/k2/other", 1)?
         file("/r/k3/target", 1)?
@@ -312,7 +312,7 @@ test "a rule may read one file, and the scanner says when it can't" {
 }
 
 test "a rule that asks to read again is passed over" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         text("/r/k/note.txt", "hello")?
         let r = scan_with("/r", HOME, [rule("x", always_read)])?
         assert r.findings.is_empty()
@@ -321,7 +321,7 @@ test "a rule that asks to read again is passed over" {
 }
 
 test "a report-only kind can be found inside a protected path, one with an action can't" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
         file("/home/x/p/.git/config", 1)?
         let only = scan_with("/home/x/p", HOME, [rule("x", git_report_only)])?
         assert only.findings.len() == 1
@@ -336,7 +336,7 @@ priv fn skipped_because(r: Report, path: str, why: bloodlet.Unread) -> bool {
 }
 
 test "everything that was not read is named, and counted against the finding it is in" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Disk.Flaky } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Disk.Flaky } {
         xcode_tree()?
         let project = "$DD/App-$SUFFIX"
         file("$project/Build/denied/x", 4096)?
@@ -364,8 +364,30 @@ test "everything that was not read is named, and counted against the finding it 
 }
 
 test "a root that can't be listed fails instead of reporting nothing" {
-    provide { std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Disk.Flaky } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Disk.Flaky } {
         file("/denied/x", 1)?
         assert (try scan("/denied", HOME)).err() == .Some(bloodlet.ReadError { why: .Denied })
+    }
+}
+
+priv fn tells_time(f: bloodlet.rules.Folder, _p: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+    if f.name().starts_with("k") { .Found([claim(.OldLog, .Folder, "${f.now.ns}")]) } else { .Pass }
+}
+
+test "every folder in a scan gets the time the scan began, even while the clock runs" {
+    provide { std.sys.Clock.Test, std.sys.MemFs, bloodlet.Disk.Memory } {
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        std.sys.Clock.Test.set_step(std.time.seconds(1))
+        file("/r/k1/a", 1)?
+        file("/r/k2/b", 1)?
+        file("/r/d/k3/c", 1)?
+        let before = std.sys.Clock.wall().ns
+        let r = scan_with("/r", HOME, [rule("t", tells_time)])?
+        let after = std.sys.Clock.wall().ns
+        let told = reasons(r)
+        assert told.len() == 3
+        assert told[0] == told[1] && told[1] == told[2]
+        let began = std.num.parse_i64(told[0])?
+        assert before < began && began < after
     }
 }

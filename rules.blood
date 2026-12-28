@@ -10,6 +10,8 @@ pub struct Folder {
     /// The user's home folder, in the same form.
     pub home: str
     pub entries: Vec<bloodlet.Entry>
+    /// When the scan began, the same for every folder in it. Rules are pure, so they read the time here.
+    pub now: std.time.Timestamp
 }
 
 pub fn Folder.name(f: Folder) -> str { std.path.file_name(f.path) ?? "" }

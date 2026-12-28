@@ -10,7 +10,7 @@ priv fn item(name: str, kind: std.sys.FileKind) -> bloodlet.Entry {
 }
 
 priv fn folder_at(path: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rules.Folder {
-    bloodlet.rules.Folder { path: path.clone(), home: HOME, entries }
+    bloodlet.rules.Folder { path: path.clone(), home: HOME, entries, now: std.time.Timestamp { ns: 0 } }
 }
 
 priv fn project_in(parent: str, name: str) -> bloodlet.rules.Folder {

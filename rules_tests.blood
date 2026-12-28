@@ -37,7 +37,7 @@ test "paths that are not protected" {
 }
 
 priv fn at(path: str) -> Folder {
-    Folder { path: path.clone(), home: HOME, entries: [] }
+    Folder { path: path.clone(), home: HOME, entries: [], now: std.time.Timestamp { ns: 0 } }
 }
 
 test "a folder says where it is inside the home folder" {
@@ -49,7 +49,7 @@ test "a folder says where it is inside the home folder" {
 }
 
 test "a folder knows its name and what is directly in it" {
-    let f = Folder { path: "/Users/x/Library", home: HOME, entries: [entry("a.txt", .File), entry("sub", .Dir), entry("link", .Symlink)] }
+    let f = Folder { path: "/Users/x/Library", home: HOME, entries: [entry("a.txt", .File), entry("sub", .Dir), entry("link", .Symlink)], now: std.time.Timestamp { ns: 0 } }
     assert f.name() == "Library"
     assert f.has_file("a.txt")
     assert !f.has_file("sub")

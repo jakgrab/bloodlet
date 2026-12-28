@@ -18,7 +18,7 @@ pub struct Report {
 
 /// Scans the folder `root`, an absolute path with no symlinks in it. `home` is the user's home
 /// folder in the same form.
-pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
     scan_with(root, home, bloodlet.rules.all())?
 }
 
@@ -34,6 +34,8 @@ priv struct Job {
 priv struct Walk {
     dev: u64
     home: str
+    /// When the scan began.
+    now: std.time.Timestamp
     /// Inodes of files with more than one link that were already counted.
     seen: Set<u64>
     total: u64
@@ -53,12 +55,12 @@ priv struct Inside {
     finding: u64
 }
 
-priv fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+priv fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
     let start = bloodlet.Disk.look(root)?
     if start.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
     if !start.is_dir() { fail bloodlet.ReadError { why: .NotAFolder } }
     let w = Walk {
-        dev: start.id.dev, home: home.clone(), seen: Set.new(), total: start.allocated,
+        dev: start.id.dev, home: home.clone(), now: std.sys.Clock.wall(), seen: Set.new(), total: start.allocated,
         findings: [], skipped: [], jobs: [],
     }
     let first = bloodlet.Disk.list(root, start.id)?
@@ -93,7 +95,7 @@ priv fn visit(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, move job: Job, move 
     let id = job.id
     let own = job.own
     let owner = job.owner
-    let folder = bloodlet.rules.Folder { path: job.path, home: w.home.clone(), entries: listing.entries }
+    let folder = bloodlet.rules.Folder { path: job.path, home: w.home.clone(), entries: listing.entries, now: w.now }
     let claimed = if owner is .None { judge(mut w, rules, folder, id, own) } else { Claimed { whole: .None, inside: [] } }
     let folder_owner: Option<u64> = if claimed.whole is .Some(i) { .Some(i) } else { owner }
 
