@@ -31,8 +31,3 @@ pub fn in_sight() -> bool needs { Mac } {
     let app = Mac.send(Mac.class_named(c"NSApplication"), Mac.selector(c"sharedApplication"))
     Mac.send(app, Mac.selector(c"occlusionState")) & OCCLUSION_STATE_VISIBLE != 0
 }
-
-pub fn wants_stillness() -> bool needs { Mac } {
-    let workspace = Mac.send(Mac.class_named(c"NSWorkspace"), Mac.selector(c"sharedWorkspace"))
-    Mac.send(workspace, Mac.selector(c"accessibilityDisplayShouldReduceMotion")) & 0xFF != 0
-}

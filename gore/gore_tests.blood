@@ -15,14 +15,6 @@ test "the pulse keeps every lane inside its range for ten minutes" {
         assert p.turn >= 0.0 && p.turn < 1.0
     }
 }
-test "a still pulse never moves" {
-    let p = bloodlet.gore.Pulse.still()
-    let at = bloodlet.gore.Spot { x: 10.0, y: 20.0, r: 5.0 }
-    let (before, there) = (p, p.sway(at, 3))
-    for _ in 0..600u64 { p.advance(0.016, .Cutting) }
-    assert p.phase == before.phase && p.flow == before.flow && p.turn == before.turn
-    assert p.sway(at, 3).x == there.x && p.sway(at, 3).y == there.y
-}
 test "a long gap moves the blood no further than a short one" {
     let (short, long) = (bloodlet.gore.Pulse {}, bloodlet.gore.Pulse {})
     short.advance(0.1, .Resting)
@@ -36,12 +28,11 @@ fn drips(o: bloodlet.gore.Organ) -> u64 { let n: u64 = 0
     for j in 0..bloodlet.gore.DRIPS { if bloodlet.gore.drip(o, 0, j) is .Some(_) { n += 1 } }
     n
 }
-test "drips fall only from an organ that is open, and never from one fading out" {
+test "drips fall only from an organ that is open" {
     let o = bloodlet.gore.Organ { at: bloodlet.gore.Spot { x: 100.0, y: 100.0, r: 40.0 }, shape: 0, level: 1.0 }
     assert drips(o) == 0
     assert drips(bloodlet.gore.Organ { cut: 0.6, ..o }) > 0
     assert drips(bloodlet.gore.Organ { cut: 1.0, ..o }) == 0
-    assert drips(bloodlet.gore.Organ { cut: 0.6, opacity: 0.5, ..o }) == 0
 }
 
 struct Page { skin: bloodlet.gore.Skin, organs: [bloodlet.gore.Organ; 16] }

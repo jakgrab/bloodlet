@@ -1,8 +1,8 @@
 // PROBE_OUT     the CSV to write
 // PROBE_SCRIPT  steps such as "2.5 move 306 196; 3 mark hover; 6 mark -; 7 quit": seconds, then
 //               move/click at a point of the 1280x800 layout, mark (names the frames that follow),
-//               key CODE (a virtual key code: 48 is Tab, 53 is Escape), shot PATH (a PNG of the window), still (the app
-//               sees Reduce Motion on from here), hide, mini, show or quit
+//               key CODE (a virtual key code: 48 is Tab, 53 is Escape), shot PATH (a PNG of the window), hide,
+//               mini, show or quit
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -60,17 +60,10 @@ static void mouse(NSEventType type, double x, double y) {
         windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:type == NSEventTypeMouseMoved ? 0 : 1 pressure:0] atStart:NO];
 }
 
-static BOOL yes(id self, SEL sel) { return YES; }
-
 static void act(NSString *verb, NSString *rest) {
     double now = CACurrentMediaTime() - t0;
     if ([verb isEqual:@"mark"]) { fprintf(out, "mark,,%.6f,%s,\n", now, rest.UTF8String); return; }
     if ([verb isEqual:@"shot"]) { shot(rest); return; }
-    if ([verb isEqual:@"still"]) {
-        Method m = class_getInstanceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion));
-        class_replaceMethod(NSWorkspace.class, @selector(accessibilityDisplayShouldReduceMotion), (IMP)yes, method_getTypeEncoding(m));
-        return;
-    }
     if ([verb isEqual:@"key"]) {
         for (int up = 0; up < 2; up++) {
             NSString *c = rest.intValue == 48 ? @"\t" : rest.intValue == 53 ? @"\x1b" : @"\r";
