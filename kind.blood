@@ -39,7 +39,8 @@ pub enum Kind {
     YarnCache
     BunCache
     CargoCache
-    GoCache
+    GoModules
+    GoBuildCache
     PipCache
     UvCache
     GradleCache
@@ -116,7 +117,13 @@ pub enum Class {
 pub enum Owner {
     Docker
     Simctl
+    /// `brew cleanup` with `HOMEBREW_NO_AUTOREMOVE=1`, and never `--prune=all`. Without the first it
+    /// also uninstalls packages it thinks nothing needs.
     Homebrew
+    /// `uv cache clean`. Its documentation says never to change the cache directly.
+    Uv
+    /// `go clean -modcache` or `go clean -cache`. Module files are read-only, so deleting them fails.
+    Go
     Blood
     Git
     Ollama
@@ -256,7 +263,7 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .BuildFolder => KindFacts {
             label: "Build folder", class: .Regrows, action: .Some(.Trash),
             made_by: "The project's build tool",
-            if_removed: "The next build starts from nothing",
+            if_removed: "The next build starts from nothing. An Android release also loses its mapping.txt, which you need to read its crash reports",
             regrowth: .Rebuilt { by: "the project's build tool" },
         },
         .GradleProjectCache => KindFacts {
@@ -286,7 +293,7 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .PythonEnv => KindFacts {
             label: "Python virtual environment", class: .Regrows, action: .Some(.Trash),
             made_by: "venv, virtualenv or uv",
-            if_removed: "The project won't run until you make it again",
+            if_removed: "The project won't run until you make it again. Packages you installed by hand don't come back",
             regrowth: .Downloaded { by: "a new environment and the project's requirements" },
         },
         .NpmCache => KindFacts {
@@ -298,13 +305,13 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .PnpmStore => KindFacts {
             label: "pnpm store", class: .Regrows, action: .Some(.Trash),
             made_by: "pnpm, when it downloaded packages",
-            if_removed: "Installs download packages again",
+            if_removed: "Installs download packages again. Some projects stop working until you install again",
             regrowth: .Downloaded { by: "pnpm, on the next install" },
         },
         .YarnCache => KindFacts {
             label: "Yarn cache", class: .Regrows, action: .Some(.Trash),
             made_by: "Yarn, when it downloaded packages",
-            if_removed: "Installs download packages again",
+            if_removed: "Installs download packages again. Some projects stop working until you install again",
             regrowth: .Downloaded { by: "Yarn, on the next install" },
         },
         .BunCache => KindFacts {
@@ -316,14 +323,20 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .CargoCache => KindFacts {
             label: "Cargo cache", class: .Regrows, action: .Some(.Trash),
             made_by: "Cargo, when it downloaded packages",
-            if_removed: "Installs download packages again",
-            regrowth: .Downloaded { by: "Cargo, on the next install" },
+            if_removed: "The next build downloads packages again",
+            regrowth: .Downloaded { by: "Cargo, on the next build" },
         },
-        .GoCache => KindFacts {
-            label: "Go caches", class: .Regrows, action: .Some(.Trash),
-            made_by: "Go, when it downloaded packages",
-            if_removed: "Installs download packages again",
-            regrowth: .Downloaded { by: "Go, on the next install" },
+        .GoModules => KindFacts {
+            label: "Go modules", class: .Regrows, action: .Some(.Tool(.Go)),
+            made_by: "Go, when it downloaded modules",
+            if_removed: "The next build downloads modules again",
+            regrowth: .Downloaded { by: "Go, on the next build" },
+        },
+        .GoBuildCache => KindFacts {
+            label: "Go build cache", class: .Regrows, action: .Some(.Tool(.Go)),
+            made_by: "Go, when it built or tested code",
+            if_removed: "The next build starts from nothing",
+            regrowth: .Rebuilt { by: "Go, on the next build" },
         },
         .PipCache => KindFacts {
             label: "pip cache", class: .Regrows, action: .Some(.Trash),
@@ -332,7 +345,7 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             regrowth: .Downloaded { by: "pip, on the next install" },
         },
         .UvCache => KindFacts {
-            label: "uv cache", class: .Regrows, action: .Some(.Trash),
+            label: "uv cache", class: .Regrows, action: .Some(.Tool(.Uv)),
             made_by: "uv, when it downloaded packages",
             if_removed: "Installs download packages again",
             regrowth: .Downloaded { by: "uv, on the next install" },
@@ -340,14 +353,14 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .GradleCache => KindFacts {
             label: "Gradle cache", class: .Regrows, action: .Some(.Trash),
             made_by: "Gradle, when it downloaded packages",
-            if_removed: "Installs download packages again",
-            regrowth: .Downloaded { by: "Gradle, on the next install" },
+            if_removed: "The next build downloads packages again",
+            regrowth: .Downloaded { by: "Gradle, on the next build" },
         },
         .MavenRepository => KindFacts {
-            label: "Maven repository", class: .Regrows, action: .Some(.Trash),
-            made_by: "Maven, when it downloaded packages",
-            if_removed: "Installs download packages again",
-            regrowth: .Downloaded { by: "Maven, on the next install" },
+            label: "Maven repository", class: .Review, action: .Some(.Trash),
+            made_by: "Maven, when it downloaded packages or ran mvn install",
+            if_removed: "The next build downloads packages again. What mvn install built on this Mac is gone",
+            regrowth: .Downloaded { by: "Maven, on the next build, except what was built on this Mac" },
         },
         .CocoaPodsCache => KindFacts {
             label: "CocoaPods cache", class: .Regrows, action: .Some(.Trash),
@@ -358,19 +371,19 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
         .PubCache => KindFacts {
             label: "Dart pub cache", class: .Regrows, action: .Some(.Trash),
             made_by: "Dart or Flutter, when it downloaded packages",
-            if_removed: "Installs download packages again",
-            regrowth: .Downloaded { by: "pub, on the next install" },
+            if_removed: "Projects stop working until you get packages again",
+            regrowth: .Downloaded { by: "dart pub get or flutter pub get" },
         },
         .HomebrewCache => KindFacts {
             label: "Homebrew cache", class: .Regrows, action: .Some(.Tool(.Homebrew)),
             made_by: "Homebrew, when it downloaded packages",
-            if_removed: "Installed packages keep working",
+            if_removed: "Old versions of installed packages go too. Homebrew keeps recent downloads, so this can free less than its size",
             regrowth: .Downloaded { by: "Homebrew, when it needs a package again" },
         },
         .BloodCache => KindFacts {
             label: "Blood cache", class: .Regrows, action: .Some(.Tool(.Blood)),
             made_by: "Blood, when it built or fetched packages",
-            if_removed: "The next build starts from nothing",
+            if_removed: "The next build may start from nothing. Blood keeps what other checkouts use, so this can free less than its size",
             regrowth: .Rebuilt { by: "Blood, on the next build" },
         },
         .DockerImage => KindFacts {

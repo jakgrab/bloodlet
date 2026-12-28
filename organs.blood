@@ -36,7 +36,7 @@ pub fn naming(kind: bloodlet.Kind) -> Naming {
         .YarnCache => .Tool("Yarn")
         .BunCache => .Tool("Bun")
         .CargoCache => .Tool("Cargo")
-        .GoCache => .Tool("Go")
+        .GoModules | .GoBuildCache => .Tool("Go")
         .PipCache => .Tool("pip")
         .UvCache => .Tool("uv")
         .GradleCache => .Tool("Gradle")
