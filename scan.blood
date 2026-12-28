@@ -14,10 +14,8 @@ pub struct Report {
     pub skipped: Vec<Skipped>
 }
 
-/// Scans the folder `root`, an absolute path with no symlinks in it. `home` is the user's home
-/// folder in the same form.
-pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
-    scan_with(root, home, bloodlet.rules.all())?
+pub fn scan(target: bloodlet.target.ScanTarget) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
+    scan_with(target, bloodlet.rules.all())?
 }
 
 @derive(Copy)
@@ -29,8 +27,8 @@ pub struct Stopped {}
 /// The result has the findings of the last snapshot in the same order. Then the rules that look at the
 /// whole scan have their say: they add findings, or replace some with a larger one around them.
 /// `tell` isn't asked while a rule or a command runs.
-pub fn scan_watched(root: str, home: str, tell: Walk -> bool) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError, Stopped } {
-    watch_with(root, home, bloodlet.rules.all(), tell)?
+pub fn scan_watched(target: bloodlet.target.ScanTarget, tell: Walk -> bool) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError, Stopped } {
+    watch_with(target, bloodlet.rules.all(), tell)?
 }
 
 priv const MAX_ROUNDS: u64 = 32
@@ -77,8 +75,8 @@ priv struct Here {
     inside: Map<str, u64>
 }
 
-pub fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
-    let (w, _) = walk_through(root, home, rules, { _ => true })?
+pub fn scan_with(target: bloodlet.target.ScanTarget, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
+    let (w, _) = walk_through(target, rules, { _ => true })?
     let r = finished(move w, rules)
     r.findings.sort_by { a, b => match std.Ord.cmp(b.allocated, a.allocated) {
         .Equal => std.Ord.cmp(path_of(a), path_of(b)),
@@ -87,24 +85,24 @@ pub fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Repor
     r
 }
 
-priv fn watch_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell: Walk -> bool) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError, Stopped } {
-    let (w, ended) = walk_through(root, home, rules, tell)?
+priv fn watch_with(target: bloodlet.target.ScanTarget, rules: Vec<bloodlet.rules.Rule>, tell: Walk -> bool) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError, Stopped } {
+    let (w, ended) = walk_through(target, rules, tell)?
     if !ended { fail Stopped {} }
     finished(move w, rules)
 }
 
-priv fn walk_through(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell: Walk -> bool) -> (Walk, bool) needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
-    let start = bloodlet.Disk.look(root)?
+priv fn walk_through(target: bloodlet.target.ScanTarget, rules: Vec<bloodlet.rules.Rule>, tell: Walk -> bool) -> (Walk, bool) needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
+    let start = bloodlet.Disk.look(target.root)?
     if start.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
     if !start.is_dir() { fail bloodlet.ReadError { why: .NotAFolder } }
-    start.name = std.path.file_name(root) ?? ""
+    start.name = std.path.file_name(target.root) ?? ""
     let w = Walk {
-        root: root.clone(), dev: start.id.dev, home: home.clone(), now: std.sys.Clock.wall(), seen: Set.new(), total: start.allocated,
+        root: target.root.clone(), dev: start.id.dev, home: target.home.clone(), now: std.sys.Clock.wall(), seen: Set.new(), total: start.allocated,
         spots: [], held: [], kept: [], ran: Map.new(), skipped: [], jobs: [],
     }
     for _ in rules { w.kept.push([]) }
-    let first = bloodlet.Disk.list(root, start.id)?
-    visit(mut w, rules, Job { path: root.clone(), entry: start, spot: .None, claimed: false }, move first)
+    let first = bloodlet.Disk.list(target.root, start.id)?
+    visit(mut w, rules, Job { path: target.root.clone(), entry: start, spot: .None, claimed: false }, move first)
     let more = tell(w)
     while more && (try w.jobs.pop()).ok() is .Some(job) {
         match try bloodlet.Disk.list(job.path, job.entry.id) {

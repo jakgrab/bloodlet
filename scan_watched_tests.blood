@@ -21,11 +21,11 @@ test "without whole-scan rules, every snapshot is a part of the finished report"
     provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         let seen: Vec<Report> = []
-        let done = scan_watched(HOME, HOME, { w =>
+        let done = scan_watched(bloodlet.target.made(HOME, HOME)?, { w =>
             seen.push(w.report())
             true
         })?
-        let plain = scan(HOME, HOME)?
+        let plain = scan(bloodlet.target.made(HOME, HOME)?)?
         assert seen.len() > 3
         assert done.total == plain.total
         assert done.findings.len() == plain.findings.len() && done.skipped.len() == plain.skipped.len()
@@ -48,7 +48,7 @@ test "a finding never gets smaller while the scan goes on" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         let seen: Vec<Report> = []
-        let _ = scan_watched(HOME, HOME, { w =>
+        let _ = scan_watched(bloodlet.target.made(HOME, HOME)?, { w =>
             seen.push(w.report())
             true
         })?
@@ -74,9 +74,10 @@ test "a scan that was stopped has no report" {
     }
 }
 
-priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
+priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError, bloodlet.target.Refused } {
+    let target = bloodlet.target.ScanTarget.parse(HOME, HOME)?
     try {
-        let _ = scan_watched(HOME, HOME, tell)?
+        let _ = scan_watched(target, tell)?
         false
     } catch {
         Stopped { .. } => true,
@@ -98,7 +99,7 @@ test "a snapshot measures a finding with the things kept inside it" {
         file("/r/victim/z", 4096)?
         let rules: Vec<bloodlet.rules.Rule> = [rule("a", victim_as_cache), whole(keep_all, pass_whole)]
         let sizes: Vec<u64> = []
-        let done = watch_with("/r", HOME, rules, { w =>
+        let done = watch_with(bloodlet.target.made("/r", HOME)?, rules, { w =>
             if size_at(w.report(), "/r/victim") is .Some(n) { sizes.push(n) }
             true
         })?
@@ -113,7 +114,7 @@ test "a whole-scan rule replaces what snapshots showed only once the walk has en
         file("/r/victim/y", 1)?
         let rules: Vec<bloodlet.rules.Rule> = [rule("a", box_a), whole(keep_all, claim_x_then_victim)]
         let last: Vec<str> = []
-        let done = watch_with("/r", HOME, rules, { w =>
+        let done = watch_with(bloodlet.target.made("/r", HOME)?, rules, { w =>
             last = reasons(w.report())
             true
         })?

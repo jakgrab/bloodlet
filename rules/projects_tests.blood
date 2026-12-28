@@ -381,7 +381,7 @@ test "a project with several tools is found once per folder, with sizes and the 
         file("$ROOT/full/.next/build", 1)?
         file("$ROOT/full/build/out.js", 4096)?
         file("$ROOT/full/src/main.rs", 100)?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 3
         assert r.total == 4096 * 2 + 8192 + 12288 + 4096 + 4096 + 4096
         let modules = at(r, "$ROOT/full/node_modules")
@@ -406,7 +406,7 @@ test "a build folder beside only package.json is not found" {
         text("$ROOT/site/package.json", "{}")?
         file("$ROOT/site/build/hand_written.js", 1)?
         file("$ROOT/site/node_modules/a", 1)?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 1
         assert path_of(r.findings[0]) == "$ROOT/site/node_modules"
     }
@@ -417,7 +417,7 @@ test "a .venv beside requirements.txt is found once, as a folder that regrows" {
         text("$ROOT/py/requirements.txt", "requests")?
         text("$ROOT/py/.venv/pyvenv.cfg", "home = /usr/bin\n")?
         file("$ROOT/py/.venv/lib/x", 4096)?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 1
         let f = r.findings[0]
         assert path_of(f) == "$ROOT/py/.venv"
@@ -433,7 +433,7 @@ test "an env with a pyvenv.cfg is found for review, with the folder above it as 
         text("$ROOT/py/env/pyvenv.cfg", "home = /usr/bin\n")?
         file("$ROOT/py/env/lib/x", 4096)?
         file("$ROOT/py/main.py", 1)?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 1
         let f = r.findings[0]
         assert path_of(f) == "$ROOT/py/env"
@@ -449,7 +449,7 @@ test "an env that only looks like one is not found" {
         text("$ROOT/py/env/pyvenv.cfg", "nothing here")?
         text("$ROOT/py/requirements.txt", "requests")?
         file("$ROOT/py/env/mine.py", 1)?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.is_empty()
     }
 }
@@ -460,7 +460,7 @@ test "a node_modules inside another is not reported twice" {
         text("$ROOT/web/node_modules/a/package.json", "{}")?
         file("$ROOT/web/node_modules/a/node_modules/c/y", 1)?
         text("$ROOT/web/node_modules/a/node_modules/c/package.json", "{}")?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 1
         assert path_of(r.findings[0]) == "$ROOT/web/node_modules"
         assert r.findings[0].allocated == 4096 * 3
@@ -471,7 +471,7 @@ test "an environment inside a claimed node_modules is not reported on its own" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         text("$ROOT/web/package.json", "{}")?
         text("$ROOT/web/node_modules/tool/env/pyvenv.cfg", "home = /usr/bin")?
-        let r = bloodlet.scan.scan(ROOT, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(ROOT, HOME)?)?
         assert r.findings.len() == 1
         assert r.findings[0].kind == .NodeModules
     }
@@ -482,7 +482,7 @@ test "the home folder's own settings are not a project" {
         text("$HOME/settings.gradle", "")?
         file("$HOME/.gradle/caches/x", 1)?
         file("$HOME/.gradle/build/x", 1)?
-        let r = bloodlet.scan.scan(HOME, HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(HOME, HOME)?)?
         assert r.findings.len() == 1
         assert r.findings[0].kind == .GradleCache
         assert path_of(r.findings[0]) == "$HOME/.gradle/caches"
@@ -493,7 +493,7 @@ test "a global install beside node_modules is left alone" {
     provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         text("/usr/local/lib/node_modules/npm/package.json", "{}")?
         file("/usr/local/lib/node_modules/npm/node_modules/a", 1)?
-        let r = bloodlet.scan.scan("/usr/local/lib", HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made("/usr/local/lib", HOME)?)?
         assert r.findings.is_empty()
     }
 }

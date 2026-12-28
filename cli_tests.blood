@@ -38,9 +38,7 @@ test "trailing slashes are dropped" {
         std.sys.Fs.make_dir_all("/h")?
         assert run(scan_args("/r///"), .Some("/h")).out.starts_with("Scanned /r\n")
         assert run(scan_args("/"), .Some("/h")).out.starts_with("Scanned /\n")
-        assert strip_slashes("/") == "/"
-        assert strip_slashes("///") == "/"
-        assert strip_slashes("a/b/") == "a/b"
+        assert run(scan_args("///"), .Some("/h")).out.starts_with("Scanned /\n")
     }
 }
 
@@ -113,11 +111,10 @@ test "no arguments open the home folder, and open takes one folder" {
         put("/r/a", 1)?
         let home = run([], .Some("/h"))
         assert home.status == 0 && home.err.is_empty() && home.out.is_empty()
-        assert home.open.is_some()
-        let target = home.open ?? Target { root: "", home: "" }
+        let .Some(target) = home.open else { fail std.NotFound {} }
         assert target.root == "/h" && target.home == "/h"
         let one = run(["open", "/r//"], .Some("/h"))
-        let there = one.open ?? Target { root: "", home: "" }
+        let .Some(there) = one.open else { fail std.NotFound {} }
         assert there.root == "/r" && there.home == "/h"
         assert run(scan_args("/r"), .Some("/h")).open.is_none()
     }

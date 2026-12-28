@@ -1,0 +1,40 @@
+namespace bloodlet.target
+
+priv bundle Mem = { std.sys.MemFs, bloodlet.Disk.Memory }
+
+/// A target for a test whose home needn't hold anything.
+pub fn made(root: str, home: str) -> ScanTarget needs { bloodlet.Disk, std.sys.Fs } fails { std.sys.IoError, Refused } {
+    std.sys.Fs.make_dir_all(home)?
+    ScanTarget.parse(root, home)?
+}
+
+test "symlinks above the root and anywhere in the home are followed" {
+    provide { Mem } {
+        std.sys.Fs.make_dir_all("/real/home/dev")?
+        std.sys.Fs.symlink("/real", "/link")?
+        std.sys.Fs.symlink("/link/home", "/me")?
+        let t = ScanTarget.parse("/link/home/dev//", "/me")?
+        assert t.root == "/real/home/dev" && t.home == "/real/home"
+    }
+}
+
+test "a root that is a symlink, a file or missing is refused" {
+    provide { Mem } {
+        std.sys.Fs.make_dir_all("/h")?
+        std.sys.write_text("/file", "")?
+        std.sys.Fs.symlink("/h", "/link")?
+        assert (try ScanTarget.parse("/link", "/h")).err() == .Some(.Root { why: .Symlink })
+        assert (try ScanTarget.parse("/link/", "/h")).err() == .Some(.Root { why: .Symlink })
+        assert (try ScanTarget.parse("/file", "/h")).err() == .Some(.Root { why: .NotAFolder })
+        assert (try ScanTarget.parse("/nope", "/h")).err() == .Some(.Root { why: .Changed })
+    }
+}
+
+test "a home that is a file or missing is refused" {
+    provide { Mem } {
+        std.sys.Fs.make_dir_all("/r")?
+        std.sys.write_text("/file", "")?
+        assert (try ScanTarget.parse("/r", "/file")).err() == .Some(.Home { why: .NotAFolder })
+        assert (try ScanTarget.parse("/r", "/nope")).err() == .Some(.Home { why: .Changed })
+    }
+}

@@ -1,7 +1,7 @@
 namespace bloodlet.rules
 
 pub struct Folder {
-    /// Absolute, with no symlinks and no trailing slash.
+    /// Spelled as macOS stores it, like every path under a `ScanTarget`.
     pub path: str
     /// The user's home folder, in the same form.
     pub home: str

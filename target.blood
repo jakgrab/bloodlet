@@ -1,0 +1,55 @@
+namespace bloodlet.target
+
+/// A folder to scan and the home folder, both spelled as macOS stores them. Rules compare paths as
+/// text, so another spelling of the same folder would get past the ones that protect files.
+///
+/// This was true when it was made. A folder can be renamed or swapped later, so anything that
+/// removes files must still check the device and inode.
+pub struct ScanTarget {
+    priv root: str
+    priv home: str
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub enum Refused {
+    Root { why: bloodlet.Unread }
+    Home { why: bloodlet.Unread }
+}
+
+/// Follows symlinks above `root` and anywhere in `home`. A `root` that is itself a symlink is refused.
+pub fn ScanTarget.parse(root: str, home: str) -> ScanTarget needs { bloodlet.Disk } fails { Refused } {
+    let stored_root = try { root_path(strip_slashes(root))? } catch {
+        bloodlet.ReadError { why } => fail Refused.Root { why },
+    }
+    let stored_home = try { home_path(home)? } catch {
+        bloodlet.ReadError { why } => fail Refused.Home { why },
+    }
+    ScanTarget { root: stored_root, home: stored_home }
+}
+
+priv fn root_path(given: str) -> str needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    let seen = folder_at(given)?
+    let stored = bloodlet.Disk.stored_path(given)?
+    if folder_at(stored)?.id != seen.id { fail bloodlet.ReadError { why: .Changed } }
+    stored
+}
+
+priv fn home_path(given: str) -> str needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    let stored = bloodlet.Disk.stored_path(given)?
+    folder_at(stored)?
+    stored
+}
+
+priv fn folder_at(path: str) -> bloodlet.Entry needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    let found = bloodlet.Disk.look(path)?
+    if found.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
+    if !found.is_dir() { fail bloodlet.ReadError { why: .NotAFolder } }
+    found
+}
+
+/// macOS follows a symlink whose path ends in a slash.
+priv fn strip_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
+    path[..end].clone()
+}
