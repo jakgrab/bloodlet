@@ -1,37 +1,77 @@
-/// The command line: `bloodlet scan <path>`.
+/// The command line: `bloodlet`, `bloodlet open <path>`, `bloodlet scan <path>` and `bloodlet forget`.
 namespace bloodlet.cli
+
+/// A folder to scan, checked, and the home folder, both as the scanner wants them.
+pub struct Target {
+    pub root: str
+    pub home: str
+}
 
 pub struct Outcome {
     pub out: str
     pub err: str
     /// 0 when everything was read, 1 when something was skipped or the scan failed, 2 for bad usage.
     pub status: u8
+    /// Set when the command wants the window. The caller opens it, and `status` is its own.
+    pub open: Option<Target> = .None
 }
 
-priv const USAGE: str = "usage: bloodlet scan <path>\n"
+priv const USAGE: str = "usage: bloodlet                 open the window and scan your home folder\n       bloodlet open <path>     open the window and scan one folder\n       bloodlet scan <path>     scan one folder and print what it finds\n       bloodlet forget          forget where the organs were\n"
 
 pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, std.sys.Fs, std.sys.Clock } {
+    if args.is_empty() { return open_window(home, .None) }
+    if args[0] == "open" && args.len() == 2 && !args[1].is_empty() { return open_window(home, .Some(args[1].clone())) }
+    if args[0] == "forget" && args.len() == 1 { return forget(home) }
     if args.len() != 2 || args[0] != "scan" || args[1].is_empty() { return fail_with(USAGE, 2) }
-    let path = strip_slashes(args[1])
-    let shown = bloodlet.report.escape(path)
-    let start = try { bloodlet.Disk.look(path)? } catch {
-        bloodlet.ReadError { why } => return fail_with("bloodlet: can't read $shown: ${why.words()}\n", 1),
+    let target = try { resolve(args[1], home)? } catch {
+        Refused { message } => return fail_with(message, 1),
     }
-    if start.kind is .Symlink {
-        return fail_with("bloodlet: $shown is a symlink, and Bloodlet never follows symlinks. Give it the folder the link points to.\n", 1)
-    }
-    if !start.is_dir() { return fail_with("bloodlet: $shown is not a folder\n", 1) }
-    let .Some(home_dir) = home else { return fail_with("bloodlet: HOME is not set\n", 1) }
-    let root = try { std.sys.Fs.resolve(path)? } catch {
-        std.sys.IoError { .. } => return fail_with("bloodlet: can't find $shown\n", 1),
-    }
-    let home_root = try { std.sys.Fs.resolve(home_dir)? } catch {
-        std.sys.IoError { .. } => return fail_with("bloodlet: can't find the home folder ${bloodlet.report.escape(home_dir)}\n", 1),
-    }
-    let report = try { bloodlet.scan.scan(root, home_root)? } catch {
-        bloodlet.ReadError { why } => return fail_with("bloodlet: can't scan $shown: ${why.words()}\n", 1),
+    let report = try { bloodlet.scan.scan(target.root, target.home)? } catch {
+        bloodlet.ReadError { why } => return fail_with("bloodlet: can't scan ${bloodlet.report.escape(target.root)}: ${why.words()}\n", 1),
     }
     Outcome { out: bloodlet.report.render(report), err: "", status: if report.skipped.is_empty() { 0 } else { 1 } }
+}
+
+priv fn open_window(home: Option<str>, path: Option<str>) -> Outcome needs { bloodlet.Disk, std.sys.Fs } {
+    let .Some(home_dir) = home else { return fail_with("bloodlet: HOME is not set\n", 1) }
+    let target = try { resolve(path ?? home_dir, home)? } catch {
+        Refused { message } => return fail_with(message, 1),
+    }
+    Outcome { out: "", err: "", status: 0, open: .Some(target) }
+}
+
+priv fn forget(home: Option<str>) -> Outcome needs { std.sys.Fs } {
+    let .Some(home_dir) = home else { return fail_with("bloodlet: HOME is not set\n", 1) }
+    try {
+        bloodlet.memory.forget(home_dir)?
+        Outcome { out: "Bloodlet forgot where the organs were.\n", err: "", status: 0 }
+    } catch {
+        std.sys.IoError { .. } => fail_with("bloodlet: can't write ${bloodlet.report.escape(bloodlet.memory.file(home_dir))}\n", 1),
+    }
+}
+
+priv struct Refused { message: str }
+
+/// Checks that `path` is a folder and not a symlink, and that the home folder exists. Both come back
+/// with symlinks in their parents resolved.
+priv fn resolve(path: str, home: Option<str>) -> Target needs { bloodlet.Disk, std.sys.Fs } fails { Refused } {
+    let given = strip_slashes(path)
+    let shown = bloodlet.report.escape(given)
+    let start = try { bloodlet.Disk.look(given)? } catch {
+        bloodlet.ReadError { why } => fail Refused { message: "bloodlet: can't read $shown: ${why.words()}\n" },
+    }
+    if start.kind is .Symlink {
+        fail Refused { message: "bloodlet: $shown is a symlink, and Bloodlet never follows symlinks. Give it the folder the link points to.\n" }
+    }
+    if !start.is_dir() { fail Refused { message: "bloodlet: $shown is not a folder\n" } }
+    let .Some(home_dir) = home else { fail Refused { message: "bloodlet: HOME is not set\n" } }
+    let root = try { std.sys.Fs.resolve(given)? } catch {
+        std.sys.IoError { .. } => fail Refused { message: "bloodlet: can't find $shown\n" },
+    }
+    let home_root = try { std.sys.Fs.resolve(home_dir)? } catch {
+        std.sys.IoError { .. } => fail Refused { message: "bloodlet: can't find the home folder ${bloodlet.report.escape(home_dir)}\n" },
+    }
+    Target { root, home: home_root }
 }
 
 priv fn fail_with(message: str, status: u8) -> Outcome {
