@@ -1,0 +1,20 @@
+namespace bloodlet
+
+/// A `Disk` that fails the way a real one does, for the names a test puts in the tree: a folder
+/// called `denied` can't be listed, `mnt` is another volume, `cloud` is only in iCloud and
+/// `other_dev` is on another device. A folder called `gappy` has one entry that can't be described.
+/// Put it above `Disk.Memory`.
+pub layer Disk.Flaky: Disk needs { Disk } {
+    fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError } {
+        if path.ends_with("/denied") { fail ReadError { why: .Denied } }
+        let found = Disk.list(path, id)?
+        for e in mut found.entries {
+            if e.name == "mnt" { e.mount = true }
+            if e.name == "cloud" { e.in_cloud = true }
+            if e.name == "other_dev" { e.id = std.sys.FileId { dev: e.id.dev + 1, low: e.id.low } }
+        }
+        if path.ends_with("/gappy") { found.gaps.push(Gap { name: "weird", why: .BadName }) }
+        found
+    }
+    ..
+}

@@ -2,7 +2,17 @@
 
 A native macOS disk cleaner written in Blood, with an edge for programmers. It should look stunning, slick, a bit gory and a bit unsettling.
 
-This is a Blood package (`package.blood` + `.blood` files). The code is still the starter template. The docs below are the plan.
+This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData. There is no window yet, and nothing can remove a file. The docs below are the plan.
+
+## Work on an issue
+
+Tasks are [GitHub issues](https://github.com/jakgrab/bloodlet/issues).
+
+- Before you start one, check what blocks it with `gh api repos/jakgrab/bloodlet/issues/N/dependencies/blocked_by --jq '.[] | "#\(.number) \(.state) \(.title)"'`. Don't start while a blocker is open.
+- Do what "Done when" says, and nothing from "Out of scope".
+- Put `Closes #N` in the body of the pull request.
+
+The repository is public. Keep private notes, local paths and reference images out of issues and pull requests.
 
 ## Read first
 
@@ -12,12 +22,12 @@ This is a Blood package (`package.blood` + `.blood` files). The code is still th
 | Add or change a feature | `.claude/docs/product.md` |
 | Touch anything visible | `.claude/docs/design.md`, and look at the stills in `.claude/docs/reference/` |
 | Add a module or dependency | `.claude/docs/architecture.md` |
-| Pick the next task | `.claude/docs/roadmap.md`, then `.claude/docs/features/README.md` |
+| Add a rule | `rules/README.md` |
 | Set up VS Code or debug | `.claude/docs/vscode.md` |
 
 `.claude/docs/` is private and ignored by Git, so a fresh clone or worktree doesn't have it. If you are the owner's agent and it is missing, ask for it. Otherwise use `README.md` for the goals and safety rules.
 
-Lines marked "Proposed" can change. Ask the owner before changing a "Decided" line or a safety rule. Update the doc in the same change as the code.
+Lines marked "Proposed" can change. Ask the owner before changing a "Decided" line or a safety rule. Update the doc when the code changes. Edit it in the main checkout, because a copy in a worktree is lost with the worktree.
 
 ## Never
 
@@ -34,7 +44,8 @@ If `blood` isn't found, run `export PATH="$HOME/.blood/bin:$PATH"`.
 |---|---|
 | `blood test` | After each edit |
 | `blood check && blood lint && blood test && blood build` | Before you call work done |
-| `blood run` | Run the app |
+| `blood run` | Print how to use it. There is no window yet |
+| `blood run -- scan <path>` | Scan a folder. It only reads |
 | `blood build --dev --symbols` | Build for the debugger |
 | `blood guide list` | Offline docs. Start with `blood guide`, `blood guide std` and `blood guide ui` |
 

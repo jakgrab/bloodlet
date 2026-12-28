@@ -1,0 +1,4 @@
+/// Everyday clutter. The plan is in `features/scan-clutter.md`.
+namespace bloodlet.rules.clutter
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

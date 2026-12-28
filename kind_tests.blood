@@ -1,0 +1,17 @@
+namespace bloodlet
+
+test "every kind that regrows says how it comes back" {
+    for kind in Kind.values() {
+        let facts = kind.facts()
+        assert facts.class != .Regrows || facts.regrowth != Regrowth.Never
+    }
+}
+
+test "every label is unique" {
+    let seen: Set<str> = Set.new()
+    for kind in Kind.values() {
+        let label = kind.facts().label
+        assert !label.is_empty()
+        assert seen.insert(label.clone())
+    }
+}

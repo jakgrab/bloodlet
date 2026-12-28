@@ -4,7 +4,7 @@ A disk cleaner for macOS that treats your Mac as a body. It's written in [Blood]
 
 ![Concept of the main screen: a beating heart shows the disk's used space, surrounded by organs for Docker, node_modules, DerivedData and other categories. Selected organs are filled with blood. A side panel lists Docker's contents.](assets/concept.jpg)
 
-> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. This repository holds only the starting point.
+> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. So far it can scan a folder in the terminal and find Xcode's DerivedData.
 
 ## The idea
 
@@ -42,11 +42,13 @@ These are requirements, not goals:
 You need a Mac and Blood 0.0.23. Blood is pre-alpha, so other versions may not work.
 
 ```sh
-blood test   # run the tests
-blood run    # for now, this only prints a greeting
+blood test                              # run the tests
+blood run -- scan ~/Library/Developer   # scan a folder. This only reads
 ```
 
-`AGENTS.md` holds the instructions for coding agents. The detailed planning docs it mentions aren't published.
+Without a folder to scan, `blood run` prints how to use it.
+
+Planned work is in the [issues](https://github.com/jakgrab/bloodlet/issues). `AGENTS.md` holds the instructions for coding agents. The detailed planning docs it mentions aren't published.
 
 ## Licence
 
