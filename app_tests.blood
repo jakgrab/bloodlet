@@ -215,3 +215,82 @@ test "a larger finding that replaces one unselected by hand does not start selec
     b.finish(npm_with("/h/npm", 300))
     assert is_picked(b, "/h/npm")
 }
+
+priv fn two_builds_that_settle_apart() -> bloodlet.scan.Report {
+    report([
+        finding(.DerivedData, .Regrows, "/h/DD/a", 600),
+        finding(.DerivedData, .Regrows, "/h/DD/b", 300),
+        finding(.NpmCache, .Regrows, "/h/npm", 100),
+    ])
+}
+
+priv fn scan_of(root: str, remembered: bloodlet.organs.Layout) -> App {
+    App.new(root, "/h", std.time.Timestamp { ns: 0 }, remembered, .None)
+}
+
+priv fn saves(a: App) -> str {
+    let .Some(layout) = a.settled else { return "nothing" }
+    let slots: Vec<str> = []
+    for s in layout.slots { slots.push("${s.place} ${s.key}") }
+    std.text.join(slots, ", ")
+}
+
+@derive(Copy)
+priv enum End { Scanning, Failed, Finished }
+
+test "only a finished scan of the whole home folder has a layout to save" {
+    let cases: Vec<(str, str, End)> = [
+        ("home finished", "/h", .Finished),
+        ("home scanning", "/h", .Scanning),
+        ("home failed", "/h", .Failed),
+        ("inside home finished", "/h/DD", .Finished),
+        ("above home finished", "/", .Finished),
+    ]
+    let got = ""
+    for (name, root, end) in cases {
+        let a = scan_of(root, bloodlet.organs.Layout.empty())
+        a.progress(two_builds_that_settle_apart())
+        match end {
+            .Scanning => {},
+            .Failed => a.fail("no"),
+            .Finished => a.finish(two_builds_that_settle_apart()),
+        }
+        got.push("$name: ${saves(a)}\n")
+    }
+    assert got == "home finished: 0 item:/h/DD/a, 1 tool:npm, 2 item:/h/DD/b\nhome scanning: nothing\nhome failed: nothing\ninside home finished: nothing\nabove home finished: nothing\n"
+}
+
+test "only the home folder itself is the whole home" {
+    assert is_whole_home("/h", "/h")
+    assert !is_whole_home("/h/DD", "/h") && !is_whole_home("/", "/h") && !is_whole_home("/h2", "/h")
+}
+
+test "only a scan of the whole home folder uses the remembered places" {
+    let old = bloodlet.organs.Layout { slots: [bloodlet.organs.Slot { key: "tool:npm", name: "npm", place: 5 }] }
+    let npm = report([finding(.NpmCache, .Regrows, "/h/npm", 100)])
+    let places: Vec<u64> = []
+    for root in ["/h", "/h/DD", "/"] {
+        let a = scan_of(root, old)
+        a.finish(npm.clone())
+        places.push(a.organs[0].place)
+    }
+    assert places == [5, 0, 0]
+}
+
+priv fn unread_list(skipped: u64) -> App {
+    let r = report([])
+    for i in 0..skipped { r.skipped.push(.Path { path: "/h/s$i", why: .Denied }) }
+    let a = fresh()
+    a.finish(r)
+    a.update(.Unread)
+    a.update(.Scroll { dy: 1.0e9 })
+    a
+}
+
+test "the not scanned list has a first row of its own and scrolls to the last" {
+    assert unread_list(0).list_rows() == 1
+    assert unread_list(2).list_rows() == 3
+    let long = unread_list(20)
+    assert long.list_rows() == 21
+    assert long.scroll == 390.0
+}

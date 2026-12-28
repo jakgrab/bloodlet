@@ -30,8 +30,7 @@ pub fn open(target: bloodlet.target.ScanTarget) -> u8 needs { std.tasks.Tasks, b
     let _ = sh.font(bloodlet.view.MONO_B, "assets/fonts/OpenMono-Bold.ttf", 7)
     let skin = bloodlet.gore.Skin.dress(sh)
     if skin == .Flat { std.sys.Stdio.eprintln("bloodlet: can't compile the shaders, so the body is drawn with plain shapes") }
-    let whole = target.root == target.home
-    let remembered = if whole { bloodlet.memory.load(target.home) } else { bloodlet.organs.Layout.empty() }
+    let remembered = bloodlet.memory.load(target.home)
     let app = bloodlet.app.App.new(target.root, target.home, std.sys.Clock.wall(), remembered, bloodlet.capacity.of(target.root))
     let s = State { screen: bloodlet.view.Screen.new(app, skin, false) }
     let w = ui.Scene.new<bloodlet.app.Msg>(1280.0, 800.0)
@@ -78,12 +77,10 @@ pub fn open(target: bloodlet.target.ScanTarget) -> u8 needs { std.tasks.Tasks, b
             inbox = []
             if newest is .Some(report) { s.screen.app.progress(report) }
             if arrived { w.invalidate() }
-            if !saved && s.screen.app.phase is .Done && whole {
+            if !saved && s.screen.app.settled is .Some(layout) {
                 saved = true
-                if s.screen.app.settled is .Some(layout) {
-                    try { bloodlet.memory.save(target.home, layout)? } catch {
-                        std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloodlet: can't remember where the organs are"),
-                    }
+                try { bloodlet.memory.save(target.home, layout)? } catch {
+                    std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloodlet: can't remember where the organs are"),
                 }
             }
             let seen = bloodlet.gore.in_sight()
