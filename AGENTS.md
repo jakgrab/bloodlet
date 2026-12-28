@@ -2,7 +2,7 @@
 
 A native macOS disk cleaner written in Blood, with an edge for programmers. It should look stunning, slick, a bit gory and a bit unsettling.
 
-This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData, package caches and project folders such as `node_modules`. There is no window yet, and nothing can remove a file. The docs below are the plan.
+This is a Blood package (`package.blood` + `.blood` files). `bloodlet` opens a window that scans your home folder and shows what it found, and `bloodlet scan <path>` does the same in the terminal. Nothing can remove a file yet. The docs below are the plan.
 
 ## Work on an issue
 
@@ -39,6 +39,7 @@ Lines marked "Proposed" can change. Ask the owner before changing a "Decided" li
 
 ## Never
 
+- Never open the window on your own home folder in an agent run. Build a made-up one with `tools/fake_home.py` and set `HOME` to it.
 - Never run removal code on real user files. Use `std.sys.MemFs` or a temporary folder.
 - Never weaken a safety rule in `product.md` to make something work.
 - Never add a symlink to this folder. Blood then refuses to check, test or build.
@@ -52,8 +53,11 @@ If `blood` isn't found, run `export PATH="$HOME/.blood/bin:$PATH"`.
 |---|---|
 | `blood test` | After each edit |
 | `blood check && blood lint && blood test && blood build` | Before you call work done |
-| `blood run` | Print how to use it. There is no window yet |
-| `blood run -- scan <path>` | Scan a folder. It only reads |
+| `blood run` | Open the window and scan your home folder. It only reads |
+| `blood run -- open <path>` | Open the window on one folder |
+| `blood run -- scan <path>` | Scan a folder and print what it finds |
+| `blood run -- forget` | Forget where the organs were |
+| `tools/measure_app.sh OUT_DIR` | Frame times of the window on a made-up home. It covers the screen for 30 seconds a run, so ask first |
 | `blood build --dev --symbols` | Build for the debugger |
 | `blood guide list` | Offline docs. Start with `blood guide`, `blood guide std` and `blood guide ui` |
 

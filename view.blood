@@ -1,0 +1,484 @@
+/// The main screen: the body with an organ for each of the biggest things found, the list of an
+/// opened organ, and the bar below. It reads `app.App` and draws. It changes nothing.
+///
+/// Everything is placed in the 1280x800 layout of `gore`, fitted to the window.
+namespace bloodlet.view
+
+const SERIF: u8 = 16
+const MONO: u8 = 17
+const MONO_B: u8 = 18
+
+pub const HEART: bloodlet.gore.Spot = bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }
+/// Where the bar starts, and the panel stops.
+pub const BAR_Y: f32 = 716.0
+pub const PANEL_W: f32 = 456.0
+/// The smallest an organ is drawn, and the smallest it is clicked, in points of the layout.
+const MIN_R: f32 = 14.0
+const MIN_HIT: f32 = 22.0
+pub const LABEL_W: f32 = 180.0
+pub const LABEL_H: f32 = 38.0
+/// The longest name that still fits beside its neighbours while a panel is open.
+const NAME_MOST: u64 = 17
+/// How much of its size the body keeps while a panel is open.
+pub const SMALL: f32 = 0.70
+const LIST_TOP: f32 = 124.0
+const FADE_S: f32 = 0.25
+
+/// Where an organ hangs, and the most it may grow.
+@derive(Copy)
+pub struct Hang { pub x: f32, pub y: f32, pub r: f32 }
+
+pub fn hang(place: u64) -> Hang {
+    match place {
+        0 => Hang { x: 950.0, y: 152.0, r: 96.0 }
+        1 => Hang { x: 296.0, y: 540.0, r: 96.0 }
+        2 => Hang { x: 318.0, y: 158.0, r: 96.0 }
+        3 => Hang { x: 990.0, y: 548.0, r: 96.0 }
+        4 => Hang { x: 1158.0, y: 330.0, r: 96.0 }
+        5 => Hang { x: 130.0, y: 320.0, r: 96.0 }
+        6 => Hang { x: 526.0, y: 578.0, r: 76.0 }
+        _ => Hang { x: 756.0, y: 574.0, r: 76.0 }
+    }
+}
+
+/// The box under an organ of radius `r` that holds its name and size.
+pub fn label_box(h: Hang, r: f32) -> ui.Rect {
+    // A silhouette reaches a little past its radius.
+    let y = h.y + r * 1.16 + 8.0
+    ui.Rect.new(std.num.clamp(h.x - LABEL_W / 2.0, 4.0, 1276.0 - LABEL_W), y, LABEL_W, LABEL_H)
+}
+
+/// Radius of an organ of `bytes` at the common scale `k`: its area is its size. A very small one is
+/// still drawn and can still be clicked.
+pub fn radius(bytes: u64, k: f32, most: f32) -> f32 {
+    std.num.clamp(k * std.f32.sqrt(bytes.to_f32()), MIN_R, most)
+}
+
+/// The scale at which every organ fits its place: the radius of an organ of one byte.
+pub fn common_scale(organs: [bloodlet.organs.Organ]) -> f32 {
+    let k: f32 = 1.0e9
+    for o in organs {
+        k = std.num.min(k, hang(o.place).r / std.f32.sqrt(std.num.max(o.bytes.to_f32(), 1.0)))
+    }
+    k
+}
+
+/// The window's own state beside the app's: how it draws, and where its time is.
+pub struct Screen {
+    pub app: bloodlet.app.App
+    pub skin: bloodlet.gore.Skin
+    pub pulse: bloodlet.gore.Pulse
+    /// Reduce Motion is on: nothing beats, and nothing springs.
+    pub still: bool
+    /// The control the keyboard is on, or none.
+    pub focus: ui.Id
+}
+
+pub fn Screen.new(move app: bloodlet.app.App, skin: bloodlet.gore.Skin, still: bool) -> Screen {
+    Screen {
+        app, skin, still, pulse: if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} },
+        focus: ui.Id.none(),
+    }
+}
+
+/// How many paint marks to reserve for a screen: the body and what is drawn on it.
+pub fn marks() -> u64 { bloodlet.gore.marks(8) + 700 }
+
+pub fn organ_id(place: u64) -> ui.Id { ui.key("room").child("organ${place}").child("hit") }
+fn name_id(place: u64) -> ui.Id { ui.key("room").child("name${place}").child("hit") }
+
+// ---- Pieces ----
+
+fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
+fn bone() -> ui.Color { rgb(0xFFE7DA) }
+fn flesh() -> ui.Color { rgb(0xFFBFAB) }
+fn ash() -> ui.Color { rgb(0xC98B80) }
+fn hot() -> ui.Color { rgb(0xFD4732) }
+fn dried() -> ui.Color { rgb(0x5A0F09) }
+fn murk() -> ui.Color { rgb(0x0D0202) }
+fn dark() -> ui.Color { rgb(0x050102) }
+
+@derive(Copy)
+struct Ink { face: u8 = 17, size: f32 = 13.0, color: ui.Color, align: ui.TextAlign = .Left }
+
+/// Writes `text` at design point `(x, y)`: its left edge, centre or right edge by `ink.align`, and `w` wide.
+fn put(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, text: str, x: f32, y: f32, w: f32, ink: Ink) {
+    let font = ui.Font { face: ink.face, explicit_face: true, size_pt: ink.size * f.k, align: ink.align, tabular_digits: true }
+    let left = if ink.align is .Center { x - w / 2.0 } else if ink.align is .Right { x - w } else { x }
+    let _ = v.paint_text(text, ui.PaintText { at: f.rect(left, y, w, ink.size * 1.35), color: ink.color, font })
+}
+
+fn box(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, border: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: f.rect(x, y, w, h), fill, border_w: 1.0, border_color: border })
+}
+
+/// A square that is empty, partly filled or full, like the organ it stands for.
+fn check(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, x: f32, y: f32, share: f32) {
+    box(mut v, f, x, y, 13.0, 13.0, dark(), if share > 0.0 { hot() } else { ash() })
+    if share > 0.0 {
+        let h = std.num.max(9.0 * share, 1.5)
+        let _ = v.paint_rect(ui.PaintRect { at: f.rect(x + 2.0, y + 11.0 - h, 9.0, h), fill: hot() })
+    }
+}
+
+/// Puts a control at a rectangle of the layout, with a frame while the keyboard is on it. `body` paints in coordinates local to it.
+fn hit(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, key: str, r: ui.Rect, label: str, flags: u8, move msg: bloodlet.app.Msg, body: |mut ui.View<bloodlet.app.Msg>, bloodlet.gore.Fit| -> ()) {
+    let at = f.rect(r.x, r.y, r.w, r.h)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: at.x, top: at.y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.stack("hit", ui.Box.fixed(at.w, at.h)) { mut v =>
+            v.on_click(msg.clone())
+            v.describe(flags, label)
+            body(mut v, bloodlet.gore.Fit { k: f.k, x: 0.0, y: 0.0 })
+            if s.focus == v.scope_id() {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, at.w, at.h), fill: ui.Color.clear(), border_w: 2.0, border_color: bone() })
+            }
+        }
+    }
+}
+
+fn over(mut v: ui.View<bloodlet.app.Msg>, key: str) -> bool { v.is_hovered(v.scope_id().child(key).child("hit")) }
+
+/// `s` with its middle cut out if it is longer than `most` bytes. Never cuts inside a character.
+pub fn shorten(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let keep = (most - 1) / 2
+    let head = s.floor_char_boundary(keep)
+    let tail = s.floor_char_boundary(s.len() - (most - 1 - keep))
+    let tail = if s.is_char_boundary(tail) && tail > head { tail } else { head }
+    let rest: view str = s[tail..]
+    "${s[..head]}…${rest}"
+}
+
+/// `s` on two lines of at most `most` bytes, broken at a space where there is one. What still doesn't fit
+/// is cut from the middle of the second.
+pub fn two_lines(s: str, most: u64) -> (str, str) {
+    if s.len() <= most { return (s.clone(), "") }
+    let at = s.floor_char_boundary(most)
+    for i in 0..at {
+        if s.byte(at - i) == ' ' {
+            let rest: view str = s[at - i + 1..]
+            return (s[..at - i].clone(), shorten(rest.to_owned(), most))
+        }
+    }
+    let rest: view str = s[at..]
+    (s[..at].clone(), shorten(rest.to_owned(), most))
+}
+
+/// A sentence with each path in the home folder written from `~`.
+fn tilde_in(s: str, home: str) -> str { s.replace("$home/", "~/") }
+
+/// `~/a/b` as `~/a` and `b`. Something without a folder is all name.
+fn folder_and_name(path: str) -> (str, str) {
+    match try std.path.parent(path) {
+        .Ok(folder) => (folder, std.path.file_name(path) ?? path.clone()),
+        .Err(_) => ("", path.clone()),
+    }
+}
+
+/// Characters in `s`, which is its width in a mono face.
+fn columns(s: str) -> u64 { let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// `path` with the home folder written `~`.
+pub fn tilde(path: str, home: str) -> str {
+    if path == home { return "~" }
+    let prefix = "$home/"
+    if path.starts_with(prefix) { return "~/${path[prefix.len()..]}" }
+    path.clone()
+}
+
+fn where_text(f: bloodlet.Finding, home: str) -> str {
+    match f.place {
+        .Path { path, .. } => tilde(path, home),
+        .Owned { owner, name } => "$name (kept by $owner)",
+    }
+}
+
+fn size_text(o: bloodlet.organs.Organ) -> str {
+    if o.bytes == 0 { return "size unknown" }
+    if o.unread > 0 { return "at least ${bloodlet.report.human(o.bytes)}" }
+    bloodlet.report.human(o.bytes)
+}
+
+// ---- The screen ----
+
+pub fn draw(s: Screen, mut v: ui.View<bloodlet.app.Msg>) {
+    let a = s.app
+    let f = bloodlet.gore.Fit.of(v.vp())
+    let panel = a.open.is_some() || a.unread
+    let opened = std.num.clamp(ease(mut v, s, "open", if panel { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0)
+    let zoom = 1.0 - (1.0 - SMALL) * opened
+    let shift = -232.0 * opened
+    let heart = bloodlet.gore.Spot { x: 640.0 + shift, y: 360.0 + (HEART.y - 360.0) * zoom, r: HEART.r * zoom }
+    let k = common_scale(a.organs)
+
+    v.stack("room", ui.Box.fill()) { mut v =>
+        let drawn = [bloodlet.gore.Organ { at: heart, shape: 0 }; 8]
+        let rests = [bloodlet.gore.Spot { x: 0.0, y: 0.0, r: 0.0 }; 8]
+        let lit_any = false
+        for i in 0..a.organs.len() {
+            let o = a.organs[i]
+            let h = hang(o.place)
+            let lit = over(mut v, "organ${o.place}") || over(mut v, "name${o.place}") || s.focus == organ_id(o.place) || s.focus == name_id(o.place)
+            lit_any = lit_any || lit
+            let r = ease(mut v, s, "r${o.place}", radius(o.bytes, k, h.r), ui.motion.SETTLE)
+            let rest = bloodlet.gore.Spot { x: 640.0 + (h.x - 640.0) * zoom + shift, y: 360.0 + (h.y - 360.0) * zoom, r: r * zoom }
+            rests[i] = rest
+            drawn[i] = bloodlet.gore.Organ {
+                at: s.pulse.sway(rest, o.place), shape: o.place
+                level: std.num.clamp(ease(mut v, s, "level${o.place}", a.share(i), ui.motion.CAMERA), 0.0, 1.0)
+                lit: std.num.clamp(ease(mut v, s, "lit${o.place}", if lit { 1.0 } else { 0.0 }, ui.motion.SWIFT), 0.0, 1.0)
+            }
+        }
+        let hush = std.num.clamp(ease(mut v, s, "hush", if lit_any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
+        let body = bloodlet.gore.Body { heart, pulse: s.pulse, hush }
+        body.paint(mut v, s.skin, drawn[0..a.organs.len()])
+
+        v.stack("words", ui.Box.fill()) { mut v =>
+            heart_text(mut v, f, s, heart, zoom)
+            for i in 0..a.organs.len() { label(mut v, f, s, i, rests[i]) }
+            if a.organs.is_empty() { empty_text(mut v, f, s, heart) }
+        }
+        for i in 0..a.organs.len() { organ_controls(mut v, f, s, i, rests[i]) }
+        bar(mut v, f, s)
+        if a.unread { unread_panel(mut v, f, s, opened) } else if a.opened() is .Some(i) { organ_panel(mut v, f, s, i, opened) }
+        keys(mut v, panel)
+    }
+}
+
+fn heart_text(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, heart: bloodlet.gore.Spot, zoom: f32) {
+    let a = s.app
+    let (big, small) = match a.capacity {
+        .Some(c) => (bloodlet.report.human(c.used), "of ${bloodlet.report.human(c.total)}"),
+        .None => (bloodlet.report.human(a.read), if a.phase is .Scanning { "read so far, disk size unknown" } else { "scanned, disk size unknown" }),
+    }
+    put(mut v, f, big, heart.x + 4.0, heart.y - 34.0 * zoom, 240.0, Ink { face: SERIF, size: 54.0 * zoom, color: bone(), align: .Center })
+    put(mut v, f, small, heart.x + 4.0, heart.y + 30.0 * zoom, 240.0, Ink { size: 12.0, color: ash(), align: .Center })
+}
+
+fn empty_text(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, heart: bloodlet.gore.Spot) {
+    let words = match s.app.phase {
+        .Scanning => "Looking",
+        .Done => "Nothing to clean was found",
+        .Failed { why } => why.clone(),
+    }
+    put(mut v, f, words, heart.x, heart.y + heart.r + 36.0, 640.0, Ink { size: 15.0, color: bone(), align: .Center })
+}
+
+/// The name, a box for what is selected, and the size, under the organ.
+fn label(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, i: u64, rest: bloodlet.gore.Spot) {
+    let a = s.app
+    let o = a.organs[i]
+    let h = hang(o.place)
+    let at = label_box(Hang { x: rest.x, y: rest.y, ..h }, rest.r)
+    let share = a.share(i)
+    let selectable = a.tallies[i].selectable > 0
+    let ink = Ink { face: MONO_B, color: if share > 0.0 { bone() } else { flesh() } }
+    let name = shorten(bloodlet.report.escape(o.name), NAME_MOST)
+    let shown = if selectable { 20.0 } else { 0.0 }
+    let width = columns(name).to_f32() * 7.9 + shown
+    let left = at.x + at.w / 2.0 - width / 2.0
+    // Vessels pass behind names.
+    let plate = std.num.max(width, columns(size_text(o)).to_f32() * 7.3) + 16.0
+    let _ = v.paint_rect(ui.PaintRect { at: f.rect(at.x + (at.w - plate) / 2.0, at.y - 3.0, plate, LABEL_H + 2.0), fill: dark().with_alpha(0.78), radius: 6.0 * f.k })
+    if selectable { check(mut v, f, left, at.y + 3.0, share) }
+    put(mut v, f, name, left + shown, at.y, 200.0, ink)
+    put(mut v, f, size_text(o), at.x + at.w / 2.0, at.y + 19.0, at.w, Ink { size: 12.0, color: ash(), align: .Center })
+}
+
+fn organ_controls(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, i: u64, rest: bloodlet.gore.Spot) {
+    let a = s.app
+    let o = a.organs[i]
+    let half = std.num.max(rest.r, MIN_HIT)
+    let selectable = a.tallies[i].selectable > 0
+    let words = "${o.name}, ${size_text(o)}"
+    if selectable {
+        let all = a.tallies[i].picked == a.tallies[i].selectable
+        hit(mut v, f, s, "organ${o.place}", ui.Rect.new(rest.x - half, rest.y - half, half * 2.0, half * 2.0), "Select all in $words", if all { ui.CHECKED } else { 0 }, .Organ { place: o.place }) { mut _v, _g => () }
+    } else {
+        hit(mut v, f, s, "organ${o.place}", ui.Rect.new(rest.x - half, rest.y - half, half * 2.0, half * 2.0), "Open $words", 0, .Open { place: o.place }) { mut _v, _g => () }
+    }
+    let at = label_box(Hang { x: rest.x, y: rest.y, ..hang(o.place) }, rest.r)
+    let opened = a.open == .Some(o.key.clone())
+    hit(mut v, f, s, "name${o.place}", ui.Rect.new(at.x, at.y - 3.0, at.w, 26.0), "Show what is in $words", if opened { ui.SELECTED } else { 0 }, .Open { place: o.place }) { mut _v, _g => () }
+}
+
+// ---- The bar ----
+
+fn button(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, key: str, r: ui.Rect, text: str, on: bool, move msg: bloodlet.app.Msg) {
+    hit(mut v, f, s, key, r, text, if on { ui.SELECTED } else { 0 }, msg) { mut v, g =>
+        let hovered = v.is_hovered(v.scope_id())
+        box(mut v, g, 0.0, 0.0, r.w, r.h, if hovered { dried() } else { murk() }, if on { hot() } else { rgb(0xB6261A) })
+        put(mut v, g, text, r.w / 2.0, (r.h - 17.0) / 2.0, r.w, Ink { face: MONO_B, color: bone(), align: .Center })
+    }
+}
+
+fn bar(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen) {
+    let a = s.app
+    v.stack("bar", ui.Box.fill()) { mut v =>
+        let edge = f.y + BAR_Y * f.k
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, edge, v.vp().w, v.vp().h - edge), fill: murk() })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, edge, v.vp().w, 1.0), fill: dried() })
+        let (bytes, count) = a.picked()
+        put(mut v, f, bloodlet.report.human(bytes), 32.0, 727.0, 260.0, Ink { face: SERIF, size: 48.0, color: hot() })
+        put(mut v, f, if count == 1 { "1 item" } else { "$count items" }, 262.0, 750.0, 200.0, Ink { color: bone() })
+        let status = match a.phase {
+            .Scanning => "Scanning, ${bloodlet.report.human(a.read)} read",
+            .Done => "Scanned ${bloodlet.report.human(a.read)} in ${bloodlet.report.escape(tilde(a.root, a.home))}",
+            .Failed { .. } => "Not scanned",
+        }
+        put(mut v, f, shorten(status, 60), 640.0, 750.0, 520.0, Ink { color: bone(), align: .Center })
+        button(mut v, f, s, "unread", ui.Rect.new(1040.0, 738.0, 208.0, 40.0), "Not scanned: ${a.skipped.len() + 1}", a.unread, .Unread)
+    }
+}
+
+// ---- Panels ----
+
+/// Gives the panel a card of `PANEL_W` by the height above the bar, sliding in as `opened` grows.
+fn card(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, key: str, opened: f32, body: |mut ui.View<bloodlet.app.Msg>, bloodlet.gore.Fit| -> ()) {
+    let r = f.rect(1280.0 - PANEL_W * opened, 0.0, PANEL_W, BAR_Y)
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        v.stack("card", ui.Box.fixed(r.w, r.h)) { mut v =>
+            let g = bloodlet.gore.Fit { k: f.k, x: 0.0, y: 0.0 }
+            box(mut v, g, 0.0, 0.0, PANEL_W, BAR_Y, murk(), dried())
+            v.on_input({ move e => match e.kind {
+                .Wheel { dy, .. } => .Send(bloodlet.app.Msg.Scroll { dy }),
+                _ => .Pass,
+            } })
+            body(mut v, g)
+        }
+    }
+}
+
+/// The rows of the list that are in view: the first, and how many to draw.
+pub fn visible(scroll: f32, row_h: f32, rows: u64) -> (u64, u64) {
+    let first = (scroll / row_h).floor().to_u64()
+    let last = std.num.min(first + (bloodlet.app.LIST_H / row_h).ceil().to_u64() + 1, rows)
+    (std.num.min(first, rows), last)
+}
+
+/// The panel's title and one line, over whatever row is scrolled partly behind them.
+fn header(mut v: ui.View<bloodlet.app.Msg>, g: bloodlet.gore.Fit, title: str, line: str) {
+    v.stack("edges", ui.Box.fill()) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: g.rect(1.0, 1.0, PANEL_W - 2.0, LIST_TOP - 1.0), fill: murk() })
+        let end = LIST_TOP + bloodlet.app.LIST_H
+        let _ = v.paint_rect(ui.PaintRect { at: g.rect(1.0, end, PANEL_W - 2.0, BAR_Y - end - 1.0), fill: murk() })
+    }
+    v.stack("title", ui.Box.fill()) { mut v =>
+        put(mut v, g, title, 28.0, 30.0, 320.0, Ink { face: SERIF, size: 38.0, color: bone() })
+        put(mut v, g, line, 28.0, 84.0, 400.0, Ink { color: hot() })
+    }
+}
+
+fn organ_panel(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, index: u64, opened: f32) {
+    let a = s.app
+    let o = a.organs[index]
+    card(mut v, f, "panel", opened) { mut v, g =>
+        let (first, last) = visible(a.scroll, bloodlet.app.ROW_H, a.rows.len())
+        for r in first..last {
+            let finding = a.findings[a.rows[r]]
+            let y = LIST_TOP + r.to_f32() * bloodlet.app.ROW_H - a.scroll
+            row(mut v, g, s, finding, r, y)
+        }
+        let picked = a.tallies[index].picked_bytes
+        let of = if o.unread > 0 { "at least ${bloodlet.report.human(o.bytes)}" } else { bloodlet.report.human(o.bytes) }
+        header(mut v, g, shorten(bloodlet.report.escape(o.name), 18), "${bloodlet.report.human(picked)} of $of selected")
+        button(mut v, g, s, "close", ui.Rect.new(PANEL_W - 110.0, 24.0, 90.0, 32.0), "Close", false, .Close)
+    }
+}
+
+fn row(mut v: ui.View<bloodlet.app.Msg>, g: bloodlet.gore.Fit, s: Screen, finding: bloodlet.Finding, at: u64, y: f32) {
+    let top = std.num.max(y, LIST_TOP)
+    let bottom = std.num.min(y + bloodlet.app.ROW_H, LIST_TOP + bloodlet.app.LIST_H)
+    if bottom - top < 4.0 { return }
+    let picked = s.app.is_selected(finding)
+    let label = "${bloodlet.report.escape(where_text(finding, s.app.home))}, ${size_of(finding)}, ${bloodlet.app.last_use_words(s.app.now, finding.last_used)}, ${bloodlet.app.class_word(finding)}. ${bloodlet.report.escape(finding.reason)}"
+    let at_rect = ui.Rect.new(14.0, top, PANEL_W - 28.0, bottom - top)
+    if bloodlet.app.selectable(finding) {
+        hit(mut v, g, s, "row$at", at_rect, label, if picked { ui.CHECKED } else { 0 }, .Row { id: bloodlet.organs.place_id(finding) }) { mut v, g => row_body(mut v, g, s, finding, at, y - top) }
+    } else {
+        v.stack("row$at", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 14.0 * g.k, top: top * g.k, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.stack("hit", ui.Box.fixed(at_rect.w * g.k, at_rect.h * g.k)) { mut v =>
+                v.describe(0, label)
+                row_body(mut v, bloodlet.gore.Fit { k: g.k, x: 0.0, y: 0.0 }, s, finding, at, y - top)
+            }
+        }
+    }
+}
+
+fn size_of(f: bloodlet.Finding) -> str {
+    if f.unread > 0 { "at least ${bloodlet.report.human(f.allocated)}" } else { bloodlet.report.human(f.allocated) }
+}
+
+/// What a row shows, with `dy` the distance of its top above the visible part.
+fn row_body(mut v: ui.View<bloodlet.app.Msg>, g: bloodlet.gore.Fit, s: Screen, finding: bloodlet.Finding, at: u64, dy: f32) {
+    let a = s.app
+    let picked = a.is_selected(finding)
+    let can = bloodlet.app.selectable(finding)
+    let ink = Ink { size: 12.0, color: if picked { bone() } else { flesh() } }
+    if v.is_hovered(v.scope_id()) { box(mut v, g, 0.0, dy, PANEL_W - 28.0, bloodlet.app.ROW_H - 4.0, dried(), dried()) }
+    if can { check(mut v, g, 14.0, dy + 10.0, if picked { 1.0 } else { 0.0 }) }
+    let (folder, name) = folder_and_name(bloodlet.report.escape(where_text(finding, a.home)))
+    put(mut v, g, shorten(name, 38), 40.0, dy + 6.0, 300.0, ink)
+    put(mut v, g, shorten(folder, 56), 40.0, dy + 24.0, 380.0, Ink { size: 11.0, color: ash() })
+    put(mut v, g, size_of(finding), PANEL_W - 38.0, dy + 6.0, 90.0, Ink { size: 12.0, color: ink.color, align: .Right })
+    put(mut v, g, "${finding.kind.facts().label}, ${bloodlet.app.last_use_words(a.now, finding.last_used)}", 40.0, dy + 40.0, 380.0, Ink { size: 11.0, color: ash() })
+    let (one, two) = two_lines("${bloodlet.app.class_word(finding)}. ${bloodlet.report.escape(tilde_in(finding.reason, a.home))}", 56)
+    put(mut v, g, one, 40.0, dy + 56.0, 380.0, Ink { size: 11.0, color: ash() })
+    put(mut v, g, two, 40.0, dy + 72.0, 380.0, Ink { size: 11.0, color: ash() })
+}
+
+fn unread_panel(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Screen, opened: f32) {
+    let a = s.app
+    card(mut v, f, "unread", opened) { mut v, g =>
+        let (first, last) = visible(a.scroll, bloodlet.app.NOTE_H, a.list_rows())
+        for r in first..last {
+            let y = LIST_TOP + r.to_f32() * bloodlet.app.NOTE_H - a.scroll
+            let top = std.num.max(y, LIST_TOP)
+            let bottom = std.num.min(y + bloodlet.app.NOTE_H, LIST_TOP + bloodlet.app.LIST_H)
+            if bottom - top < 4.0 { continue }
+            v.stack("note$r", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 28.0 * g.k, top: top * g.k, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.stack("text", ui.Box.fixed((PANEL_W - 28.0) * g.k, (bottom - top) * g.k)) { mut v =>
+                    let local = bloodlet.gore.Fit { k: g.k, x: 0.0, y: 0.0 }
+                    if r == 0 {
+                        let words = if a.phase is .Failed(_) { "Nothing was scanned." } else { "Everything outside ${bloodlet.report.escape(tilde(a.root, a.home))} was not scanned." }
+                        v.describe(0, words)
+                        put(mut v, local, shorten(words, 58), 0.0, y - top + 8.0, 410.0, Ink { size: 12.0, color: bone() })
+                    } else {
+                        let (what, why) = match a.skipped[r - 1] {
+                            .Path { path, why } => (bloodlet.report.escape(tilde(path, a.home)), why.words()),
+                            .Tool { tool, why } => (tool.clone(), why.words()),
+                        }
+                        v.describe(0, "$what: $why")
+                        put(mut v, local, shorten(what, 58), 0.0, y - top + 4.0, 410.0, Ink { size: 12.0, color: flesh() })
+                        put(mut v, local, why, 0.0, y - top + 22.0, 410.0, Ink { size: 11.0, color: ash() })
+                    }
+                }
+            }
+        }
+        header(mut v, g, "Not scanned", "Missing from what this screen shows")
+        button(mut v, g, s, "close", ui.Rect.new(PANEL_W - 110.0, 24.0, 90.0, 32.0), "Close", false, .Close)
+    }
+}
+
+// ---- Keys ----
+
+fn keys(mut v: ui.View<bloodlet.app.Msg>, panel: bool) {
+    let none = ui.Mods {}
+    if panel {
+        v.key(.Escape, none, .Close)
+        v.key(.PageDown, none, .Scroll { dy: bloodlet.app.LIST_H })
+        v.key(.PageUp, none, .Scroll { dy: 0.0 - bloodlet.app.LIST_H })
+        v.key(.Home, none, .Scroll { dy: -1.0e9 })
+        v.key(.End, none, .Scroll { dy: 1.0e9 })
+        v.key(.Down, none, .Scroll { dy: bloodlet.app.ROW_H })
+        v.key(.Up, none, .Scroll { dy: 0.0 - bloodlet.app.ROW_H })
+    }
+}
+
+/// A moving number that follows `target`, or is at it at once with Reduce Motion.
+fn ease(mut v: ui.View<bloodlet.app.Msg>, s: Screen, name: str, target: f32, token: ui.motion.Token) -> f32 {
+    if s.still { target } else { v.spring(name, target, token) }
+}

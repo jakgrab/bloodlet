@@ -10,5 +10,6 @@ Package {
     // `disk.blood` opens and stats folders without following links. The bulk read itself is `walk`'s.
     // The symbols are for the body's shaders, and for the two things macOS knows that pkg/ui doesn't report.
     // See gore/host.blood.
-    ffi: Ffi { symbols: ["blood_mac_register_material", "objc_getClass", "sel_registerName", "objc_msgSend"] }
+    // `statfs` says how full the disk is. See capacity.blood.
+    ffi: Ffi { symbols: ["blood_mac_register_material", "objc_getClass", "sel_registerName", "objc_msgSend", "statfs"] }
 }

@@ -1,0 +1,297 @@
+/// What the main screen knows: the findings so far, the organs they make, and what is selected.
+///
+/// Pure. It draws nothing and touches no disk. A scan hands it snapshots and a last report, a
+/// person hands it messages, and it regroups only then. `view.blood` only reads it.
+namespace bloodlet.app
+
+pub enum Phase {
+    Scanning
+    Done
+    /// The scan could not start. `why` is a sentence for the screen.
+    Failed { why: str }
+}
+
+/// Space used and total on the disk that holds the home folder.
+@derive(Copy)
+pub struct Capacity {
+    pub used: u64
+    pub total: u64
+}
+
+pub enum Msg {
+    /// The organ's checkbox: select everything in it that can be selected, or clear it.
+    Organ { place: u64 }
+    /// The organ's name: open or close its list.
+    Open { place: u64 }
+    /// One row of the open list, by `organs.place_id`.
+    Row { id: str }
+    /// The "Not scanned" button.
+    Unread
+    /// Close whichever panel is open.
+    Close
+    /// Scroll the open list by `dy` points, down when positive.
+    Scroll { dy: f32 }
+}
+
+/// Height of the list in a panel, in points.
+pub const LIST_H: f32 = 576.0
+pub const ROW_H: f32 = 96.0
+pub const NOTE_H: f32 = 46.0
+
+/// What is selected in one organ.
+@derive(Copy)
+pub struct Tally {
+    /// Findings that can be selected at all. Report-only ones can't.
+    pub selectable: u64
+    pub picked: u64
+    pub picked_bytes: u64
+}
+
+pub struct App {
+    pub phase: Phase
+    /// The folder scanned, in the same form the scanner got it.
+    pub root: str
+    pub home: str
+    /// When the scan began. Ages are counted from it.
+    pub now: std.time.Timestamp
+    /// How much of the disk is used, if it could be asked.
+    pub capacity: Option<Capacity>
+    /// Bytes read so far.
+    pub read: u64
+    /// In the order the scan met them.
+    pub findings: Vec<bloodlet.Finding>
+    pub skipped: Vec<bloodlet.scan.Skipped>
+    /// What the last scan left, for the places organs take.
+    pub remembered: bloodlet.organs.Layout
+    /// The places organs have taken during this scan.
+    pub live: bloodlet.organs.Layout
+    /// What the final organs ended with, to remember. `.None` until the scan is done.
+    pub settled: Option<bloodlet.organs.Layout>
+    /// By place, the organ there.
+    pub organs: Vec<bloodlet.organs.Organ>
+    pub tallies: Vec<Tally>
+    /// Findings whose default was reversed by a choice, by `organs.place_id`. A choice outlives
+    /// every snapshot and the final sort because it is about the place and not the row.
+    pub flipped: Set<str>
+    /// The key of the organ whose list is open.
+    pub open: Option<str>
+    /// The open organ's rows, largest first: positions in `findings`.
+    pub rows: Vec<u64>
+    /// The "Not scanned" list is open.
+    pub unread: bool
+    /// How far the open list is scrolled, in points.
+    pub scroll: f32
+}
+
+pub fn App.new(root: str, home: str, now: std.time.Timestamp, remembered: bloodlet.organs.Layout, capacity: Option<Capacity>) -> App {
+    App {
+        phase: .Scanning, root: root.clone(), home: home.clone(), now, capacity, read: 0, findings: [], skipped: [],
+        remembered: remembered.clone(), live: bloodlet.organs.Layout.empty(), settled: .None, organs: [], tallies: [], flipped: Set.new(),
+        open: .None, rows: [], unread: false, scroll: 0.0,
+    }
+}
+
+/// Whether Bloodlet could ever offer to remove it. A report-only kind can't be selected.
+pub fn selectable(f: bloodlet.Finding) -> bool { f.kind.facts().action is .Some(_) }
+
+/// What `f.class` says by default, reversed by a choice. Review never starts selected.
+pub fn App.is_selected(a: App, f: bloodlet.Finding) -> bool {
+    selectable(f) && ((f.class == .Regrows) != a.flipped.contains(bloodlet.organs.place_id(f)))
+}
+
+/// A snapshot of a scan that is still going.
+pub fn App.progress(mut a: App, move report: bloodlet.scan.Report) {
+    a.read = report.total
+    a.findings = report.findings
+    a.skipped = report.skipped
+    a.live = bloodlet.organs.follow(a.findings, a.remembered, a.live)
+    a.organs = bloodlet.organs.assign(a.findings, a.live)
+    a.regroup()
+}
+
+/// The finished scan. The organs are decided now, once.
+pub fn App.finish(mut a: App, move report: bloodlet.scan.Report) {
+    a.read = report.total
+    a.keep_choices(report.findings)
+    a.findings = report.findings
+    a.skipped = report.skipped
+    a.live = bloodlet.organs.follow(a.findings, a.remembered, a.live)
+    let done = bloodlet.organs.settle(a.findings, a.live)
+    a.organs = done.organs
+    a.settled = .Some(done.layout)
+    a.phase = .Done
+    a.regroup()
+}
+
+/// The end of a scan can replace findings with a larger one around them. If one of them was
+/// unselected by hand, the larger one doesn't start selected.
+priv fn App.keep_choices(mut a: App, next: Vec<bloodlet.Finding>) {
+    let left_out: Vec<str> = []
+    for f in a.findings {
+        if f.place is .Path { path, .. } && a.flipped.contains(path) && !a.is_selected(f) { left_out.push(path.clone()) }
+    }
+    if left_out.is_empty() { return }
+    for f in next {
+        let .Path { path, .. } = f.place else { continue }
+        if a.is_selected(f) && left_out.any({ p => p.starts_with("$path/") }) { a.flip(f) }
+    }
+}
+
+pub fn App.fail(mut a: App, why: str) { a.phase = .Failed { why: why.clone() } }
+
+/// Everything that depends on the organs and the selection. Run it when either changes.
+priv fn App.regroup(mut a: App) {
+    if a.open is .Some(key) && a.organ_by_key(key).is_none() { a.open = .None }
+    a.tallies = []
+    for o in a.organs {
+        let t = Tally { selectable: 0, picked: 0, picked_bytes: 0 }
+        for i in o.members {
+            let f = a.findings[i]
+            if !selectable(f) { continue }
+            t.selectable += 1
+            if a.is_selected(f) {
+                t.picked += 1
+                t.picked_bytes += f.allocated
+            }
+        }
+        a.tallies.push(t)
+    }
+    a.rows = []
+    if a.open is .Some(key) && a.organ_by_key(key) is .Some(at) {
+        a.rows = a.organs[at].members.clone()
+        let findings = a.findings
+        a.rows.sort_by { x, y => match std.Ord.cmp(findings[y].allocated, findings[x].allocated) {
+            .Equal => std.Ord.cmp(bloodlet.organs.place_id(findings[x]), bloodlet.organs.place_id(findings[y])),
+            order => order,
+        } }
+    }
+    a.scroll = std.num.clamp(a.scroll, 0.0, a.scroll_max())
+}
+
+pub fn App.organ_by_key(a: App, key: str) -> Option<u64> {
+    for i in 0..a.organs.len() {
+        if a.organs[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+/// The index in `organs` of the organ at `place`.
+pub fn App.organ_at(a: App, place: u64) -> Option<u64> {
+    for i in 0..a.organs.len() {
+        if a.organs[i].place == place { return .Some(i) }
+    }
+    .None
+}
+
+/// The open organ's index in `organs`.
+pub fn App.opened(a: App) -> Option<u64> {
+    if a.open is .Some(key) { return a.organ_by_key(key) }
+    .None
+}
+
+/// Bytes selected, and how many findings.
+pub fn App.picked(a: App) -> (u64, u64) {
+    let bytes: u64 = 0
+    let count: u64 = 0
+    for t in a.tallies {
+        bytes += t.picked_bytes
+        count += t.picked
+    }
+    (bytes, count)
+}
+
+/// How much of the organ at `index` is selected, from 0 to 1. 0 as well when it has no size to share.
+pub fn App.share(a: App, index: u64) -> f32 {
+    let o = a.organs[index]
+    let t = a.tallies[index]
+    if t.picked == 0 { return 0.0 }
+    if o.bytes == 0 { return t.picked.to_f32() / t.selectable.to_f32() }
+    std.num.min(t.picked_bytes.to_f32() / o.bytes.to_f32(), 1.0)
+}
+
+/// Bytes found so far, in all organs.
+pub fn App.found(a: App) -> u64 {
+    let n: u64 = 0
+    for o in a.organs { n += o.bytes }
+    n
+}
+
+pub fn App.update(mut a: App, msg: Msg) {
+    if msg is .Scroll { dy } {
+        a.scroll = std.num.clamp(a.scroll + dy, 0.0, a.scroll_max())
+        return
+    }
+    let before = (a.open.clone(), a.unread)
+    match msg {
+        .Organ { place } => if a.organ_at(place) is .Some(i) { a.toggle_organ(i) },
+        .Open { place } => {
+            if a.organ_at(place) is .Some(i) {
+                let key = a.organs[i].key.clone()
+                a.open = if a.open == .Some(key.clone()) { .None } else { .Some(key) }
+                a.unread = false
+            }
+        },
+        .Row { id } => a.toggle_row(id),
+        .Unread => {
+            a.unread = !a.unread
+            a.open = .None
+        },
+        .Close => {
+            a.open = .None
+            a.unread = false
+        },
+        .Scroll { .. } => {},
+    }
+    if (a.open.clone(), a.unread) != before { a.scroll = 0.0 }
+    a.regroup()
+}
+
+/// Height of one row of the open list.
+pub fn App.row_h(a: App) -> f32 { if a.unread { NOTE_H } else { ROW_H } }
+
+/// How many rows the open list has. The "Not scanned" list starts with a row that says what it is about.
+pub fn App.list_rows(a: App) -> u64 { if a.unread { 1 + a.skipped.len() } else { a.rows.len() } }
+
+fn App.scroll_max(a: App) -> f32 { std.num.max(a.list_rows().to_f32() * a.row_h() - LIST_H, 0.0) }
+
+priv fn App.flip(mut a: App, f: bloodlet.Finding) {
+    let id = bloodlet.organs.place_id(f)
+    if !a.flipped.remove(id) { let _ = a.flipped.insert(id.clone()) }
+}
+
+priv fn App.toggle_organ(mut a: App, index: u64) {
+    let t = a.tallies[index]
+    let want = t.picked < t.selectable
+    for i in a.organs[index].members.clone() {
+        let f = a.findings[i]
+        if selectable(f) && a.is_selected(f) != want { a.flip(f) }
+    }
+}
+
+priv fn App.toggle_row(mut a: App, id: str) {
+    for f in a.findings.clone() {
+        if bloodlet.organs.place_id(f) == id && selectable(f) { a.flip(f) }
+    }
+}
+
+/// "last used 5 weeks ago", or "last use unknown".
+pub fn last_use_words(now: std.time.Timestamp, last: Option<std.time.Timestamp>) -> str {
+    let .Some(t) = last else { return "last use unknown" }
+    if t.ns >= now.ns { return "last used today" }
+    let days = (now.ns - t.ns) / 86_400_000_000_000
+    if days == 0 { return "last used today" }
+    if days == 1 { return "last used yesterday" }
+    if days < 14 { return "last used $days days ago" }
+    if days < 60 { return "last used ${days / 7} weeks ago" }
+    if days < 730 { return "last used ${days / 30} months ago" }
+    "last used ${days / 365} years ago"
+}
+
+/// The class as a word on the screen: what Bloodlet does with a finding, not its safety class.
+pub fn class_word(f: bloodlet.Finding) -> str {
+    if !selectable(f) { return "Report only" }
+    match f.class {
+        .Regrows => "Regrows",
+        .Review => "Review",
+    }
+}

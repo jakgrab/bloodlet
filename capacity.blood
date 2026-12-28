@@ -1,0 +1,38 @@
+/// How full the disk is. `statfs` is the one question to macOS that nothing in `std` answers.
+namespace bloodlet.capacity
+
+pub extern service Mac {
+    fn statfs(path: std.ffi.CStr, @ptr mut out: [u8]) -> i32 = "statfs"
+}
+
+/// The size of `struct statfs` on macOS.
+priv const STATFS_SIZE: u64 = 2168
+
+/// Space used and total on the disk that holds `path`, or `.None` if macOS wouldn't say.
+pub fn of(path: str) -> Option<bloodlet.app.Capacity> needs { Mac } {
+    let raw = Vec.filled(STATFS_SIZE, 0u8)
+    let answer: i32 = provide { std.mem.Arena } {
+        match try std.ffi.CStr.from_str(path) {
+            .Ok(c) => Mac.statfs(c, mut raw.items.slice_mut(0, STATFS_SIZE)),
+            .Err(_) => -1,
+        }
+    }
+    if answer != 0 { return .None }
+    capacity_of(raw)
+}
+
+/// Reads `f_bsize`, `f_blocks` and `f_bavail` from a `struct statfs`. Used is what isn't available
+/// to a program, as Finder counts it.
+priv fn capacity_of(raw: [u8]) -> Option<bloodlet.app.Capacity> {
+    let block = le(raw, 0, 4)
+    let blocks = le(raw, 8, 8)
+    let free = le(raw, 24, 8)
+    if block == 0 || blocks == 0 || free > blocks { return .None }
+    .Some(bloodlet.app.Capacity { used: (blocks - free) * block, total: blocks * block })
+}
+
+priv fn le(raw: [u8], at: u64, n: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..n { out |= raw[at + i].to_u64() << (8 * i) }
+    out
+}

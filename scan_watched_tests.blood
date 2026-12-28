@@ -1,0 +1,124 @@
+namespace bloodlet.scan
+
+priv fn tree() needs { std.sys.Fs } fails { std.sys.IoError } {
+    text("$DD/App-$SUFFIX/info.plist", PLIST)?
+    file("$DD/App-$SUFFIX/Build/Products/app", 10_000)?
+    file("$DD/App-$SUFFIX/Build/deep/deeper/x", 9000)?
+    file("$DD/ModuleCache.noindex/m", 1)?
+    file("$DD/SDKStatCaches.noindex/s", 8192)?
+    file("$HOME/other/a", 4096)?
+    file("$HOME/other/b/c", 4096)?
+}
+
+priv fn size_at(r: Report, path: str) -> Option<u64> {
+    for f in r.findings {
+        if path_of(f) == path { return .Some(f.allocated) }
+    }
+    .None
+}
+
+test "without whole-scan rules, every snapshot is a part of the finished report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        tree()?
+        let seen: Vec<Report> = []
+        let done = scan_watched(HOME, HOME, { w =>
+            seen.push(w.report())
+            true
+        })?
+        let plain = scan(HOME, HOME)?
+        assert seen.len() > 3
+        assert done.total == plain.total
+        assert done.findings.len() == plain.findings.len() && done.skipped.len() == plain.skipped.len()
+        for f in plain.findings { assert size_at(done, path_of(f)) == .Some(f.allocated) }
+        let before: u64 = 0
+        for snap in seen {
+            for i in 0..snap.findings.len() { assert path_of(snap.findings[i]) == path_of(done.findings[i]) }
+            assert snap.total >= before
+            before = snap.total
+            assert snap.total <= done.total
+            for f in snap.findings {
+                let final = size_at(done, path_of(f))
+                assert final.is_some() && f.allocated <= (final ?? 0)
+            }
+        }
+    }
+}
+
+test "a finding never gets smaller while the scan goes on" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        tree()?
+        let seen: Vec<Report> = []
+        let _ = scan_watched(HOME, HOME, { w =>
+            seen.push(w.report())
+            true
+        })?
+        for i in 1..seen.len() {
+            for f in seen[i - 1].findings {
+                let now = size_at(seen[i], path_of(f))
+                assert now.is_some() && (now ?? 0) >= f.allocated
+            }
+        }
+    }
+}
+
+test "a scan that was stopped has no report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        tree()?
+        let calls: u64 = 0
+        let stopped = stops({ _ =>
+            calls += 1
+            calls < 3
+        })?
+        assert stopped
+        assert calls == 3
+    }
+}
+
+priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
+    try {
+        let _ = scan_watched(HOME, HOME, tell)?
+        false
+    } catch {
+        Stopped { .. } => true,
+        _ => ?,
+    }
+}
+
+test "stopping at once also leaves no report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        tree()?
+        assert stops({ _ => false })?
+    }
+}
+
+test "a snapshot measures a finding with the things kept inside it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        file("/r/victim/a/b/x", 4096)?
+        file("/r/victim/a/y", 8192)?
+        file("/r/victim/z", 4096)?
+        let rules: Vec<bloodlet.rules.Rule> = [rule("a", victim_as_cache), whole(keep_all, pass_whole)]
+        let sizes: Vec<u64> = []
+        let done = watch_with("/r", HOME, rules, { w =>
+            if size_at(w.report(), "/r/victim") is .Some(n) { sizes.push(n) }
+            true
+        })?
+        assert sizes == [4096, 12288, 16384]
+        assert size_at(done, "/r/victim") == .Some(16384)
+    }
+}
+
+test "a whole-scan rule replaces what snapshots showed only once the walk has ended" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        file("/r/victim/box/a", 1)?
+        file("/r/victim/y", 1)?
+        let rules: Vec<bloodlet.rules.Rule> = [rule("a", box_a), whole(keep_all, claim_x_then_victim)]
+        let last: Vec<str> = []
+        let done = watch_with("/r", HOME, rules, { w =>
+            last = reasons(w.report())
+            true
+        })?
+        assert last == ["a"]
+        assert reasons(done) == ["whole"]
+        assert size_at(done, "/r/victim") == .Some(8192)
+    }
+}
