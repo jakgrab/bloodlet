@@ -7,7 +7,6 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }
     ]
-    // The symbols are for the body's shaders, and for the two things macOS knows that pkg/ui doesn't report.
-    // See gore/host.blood.
-    ffi: Ffi { symbols: ["blood_mac_register_material", "objc_getClass", "sel_registerName", "objc_msgSend", "statfs"] }
+    // See `Mac` in gore/host.blood and capacity.blood, and `DiskMac` in disk.blood.
+    ffi: Ffi { symbols: ["blood_mac_register_material", "objc_getClass", "sel_registerName", "objc_msgSend", "statfs", "getattrlist"] }
 }

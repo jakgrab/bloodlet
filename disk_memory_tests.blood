@@ -4,6 +4,14 @@ namespace bloodlet
 pub layer Disk.Memory: Disk needs { std.sys.Fs } {
     fn look(path: str) -> Entry fails { ReadError } { memory_entry(path, path)? }
 
+    fn stored_path(path: str) -> str fails { ReadError } {
+        let found = try { std.sys.Fs.resolve(path)? } catch {
+            std.sys.IoError { .. } => fail ReadError { why: .Changed },
+        }
+        memory_entry(found, found)?
+        found
+    }
+
     fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError } {
         let own = memory_entry(path, path)?
         if own.kind is .Symlink { fail ReadError { why: .Symlink } }

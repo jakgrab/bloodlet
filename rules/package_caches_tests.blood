@@ -202,7 +202,7 @@ test "a scan finds exactly the caches and leaves settings and installed commands
         ] {
             file(beside)?
         }
-        let r = bloodlet.scan.scan(SCAN_HOME, SCAN_HOME)?
+        let r = bloodlet.scan.scan(bloodlet.target.made(SCAN_HOME, SCAN_HOME)?)?
         let found: Vec<str> = r.findings.map { f => finding_path(f) }
         found.sort()
         let want: Vec<str> = expected().map { e => "$SCAN_HOME/${e.0}" }

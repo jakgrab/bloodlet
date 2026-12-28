@@ -1,0 +1,56 @@
+namespace bloodlet.target
+
+priv bundle Real = { std.sys.Host, std.os.Libc, walk.DarwinBulkSys, bloodlet.DiskMac, bloodlet.Disk.Live, bloodlet.Commands.NoTools }
+
+priv fn project(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/node_modules")?
+    std.sys.write_text("$dir/package.json", "{}")?
+    std.sys.write_text("$dir/node_modules/a.js", "a")?
+}
+
+test "every spelling of the root and the home gives the same findings" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-target")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        project("$root/Home/Library/Mail/app")?
+        project("$root/Home/dev")?
+        std.sys.Fs.symlink(root, "$root/up")?
+        let stored = bloodlet.Disk.stored_path("$root/Home")?
+        let spellings = [stored.clone(), "$root/hOME", "$root/up/Home", "$root/up/hOME//", "/System/Volumes/Data$stored", "/system/volumes/data$stored"]
+        for typed in spellings {
+            for home in spellings {
+                let target = ScanTarget.parse(typed, home)?
+                assert target.root == stored && target.home == stored
+                let r = bloodlet.scan.scan(target)?
+                assert r.findings.len() == 1
+                assert bloodlet.report.render(r).contains("$stored/dev/node_modules\n")
+            }
+        }
+    }
+}
+
+test "a real root that is a symlink is refused, but a home that is one is followed" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-target")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all("$root/real")?
+        std.sys.Fs.symlink("$root/real", "$root/link")?
+        assert (try ScanTarget.parse("$root/link", root)).err() == .Some(.Root { why: .Symlink })
+        assert (try ScanTarget.parse("$root/link/", root)).err() == .Some(.Root { why: .Symlink })
+        assert ScanTarget.parse(root, "$root/link")?.home.ends_with("/real")
+        assert (try ScanTarget.parse(root, "$root/missing")).err() == .Some(.Home { why: .Changed })
+    }
+}
+
+test "accents are spelled as the disk stores them" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-target")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all("$root/Caf\u{e9}")?
+        let target = ScanTarget.parse("$root/cafe\u{301}", root)?
+        assert target.root.ends_with("/Caf\u{e9}")
+    }
+}

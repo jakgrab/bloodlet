@@ -40,7 +40,7 @@ test "a file deep inside proves what the whole app is" {
         put("/Applications/Install macOS Tahoe.app/$INSTALLER_PROOF", 4096)?
         put("/Applications/Install macOS Tahoe.app/Contents/SharedSupport/big", 8192)?
         put("/Applications/Install macOS Notes.app/Contents/Info.plist", 4096)?
-        let r = bloodlet.scan.scan_with("/Applications", HOME, [.Folder { name: "example.installer", judge: judge_installer }])?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made("/Applications", HOME)?, [.Folder { name: "example.installer", judge: judge_installer }])?
         assert found(r) == ["/Applications/Install macOS Tahoe.app, 12288"]
     }
 }
@@ -102,7 +102,7 @@ test "a tool says which folders matter and the walk measures them" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.Fake(move answers) } {
         put("$HOME/$DEVICES/AAA/data/app", 8192)?
         put("$HOME/$DEVICES/BBB/data/app", 4096)?
-        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, simulator_rules())?
         assert found(r) == ["$HOME/$DEVICES/AAA, 8192"]
         assert r.skipped.is_empty()
     }
@@ -111,9 +111,9 @@ test "a tool says which folders matter and the walk measures them" {
 test "a missing tool is reported, but only when there is something to ask it" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         put("$HOME/other", 1)?
-        assert bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?.skipped.is_empty()
+        assert bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, simulator_rules())?.skipped.is_empty()
         put("$HOME/$DEVICES/AAA/data/app", 8192)?
-        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, simulator_rules())?
         assert r.findings.is_empty()
         assert r.skipped == [.Tool { tool: "simctl", why: .Missing }]
     }
@@ -124,7 +124,7 @@ test "an answer in another form is reported, not taken for no simulators" {
     answers.insert(.SimulatorDevices, .Ok("Install Started"))
     provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.Fake(move answers) } {
         put("$HOME/$DEVICES/AAA/data/app", 8192)?
-        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, simulator_rules())?
         assert r.findings.is_empty()
         assert r.skipped == [.Tool { tool: "simctl", why: .NotUnderstood }]
     }
@@ -178,10 +178,10 @@ test "files in many folders say which version is in use" {
         write("$HOME/a/.nvmrc", "v20.0.0\n")?
         write("$HOME/b/c/.nvmrc", "v22.0.0")?
         let rules: Vec<bloodlet.rules.Rule> = [.Whole { name: "example.node", collect: collect_node, judge: judge_node }]
-        let r = bloodlet.scan.scan_with(HOME, HOME, rules)?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, rules)?
         assert found(r) == ["$HOME/$NODE_VERSIONS/v18.0.0, 8192"]
         put("$HOME/d/.nvmrc", bloodlet.MAX_TEXT + 1)?
-        assert bloodlet.scan.scan_with(HOME, HOME, rules)?.findings.is_empty()
+        assert bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, rules)?.findings.is_empty()
     }
 }
 
@@ -190,11 +190,11 @@ test "a folder that wasn't scanned makes the claim unsure, and a linked .nvmrc s
         put("$HOME/$NODE_VERSIONS/v18.0.0/bin/node", 8192)?
         write("$HOME/denied/.nvmrc", "v18.0.0")?
         let rules: Vec<bloodlet.rules.Rule> = [.Whole { name: "example.node", collect: collect_node, judge: judge_node }]
-        let r = bloodlet.scan.scan_with(HOME, HOME, rules)?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, rules)?
         assert r.findings[0].reason == "No .nvmrc in /Users/x asks for it, but 1 places weren't scanned"
         std.sys.Fs.make_dir_all("$HOME/a")?
         std.sys.Fs.symlink("$HOME/denied/.nvmrc", "$HOME/a/.nvmrc")?
-        assert bloodlet.scan.scan_with(HOME, HOME, rules)?.findings.is_empty()
+        assert bloodlet.scan.scan_with(bloodlet.target.made(HOME, HOME)?, rules)?.findings.is_empty()
     }
 }
 
@@ -248,7 +248,7 @@ test "large files are compared by content, and one copy is always kept" {
         put("/r/small2", 1)?
         std.sys.Fs.write("/r/other", Vec.filled(8192, 1u8))?
         std.sys.Fs.link_os(std.path.OsPath.from_str("/r/linked"), std.path.OsPath.from_str("/r/linked_again"))?
-        let r = bloodlet.scan.scan_with("/r", HOME, [.Whole { name: "example.duplicates", collect: collect_large, judge: judge_duplicates }])?
+        let r = bloodlet.scan.scan_with(bloodlet.target.made("/r", HOME)?, [.Whole { name: "example.duplicates", collect: collect_large, judge: judge_duplicates }])?
         assert found(r) == ["/r/b, 8192"]
         assert r.findings[0].reason == "It has the same content as /r/a"
     }

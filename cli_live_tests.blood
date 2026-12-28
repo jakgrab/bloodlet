@@ -1,0 +1,20 @@
+namespace bloodlet.cli
+
+priv bundle RealDisk = { std.sys.Host, std.os.Libc, walk.DarwinBulkSys, bloodlet.DiskMac, bloodlet.Disk.Live, bloodlet.Commands.NoTools }
+
+test "a home typed in the wrong letter case still protects its mail" {
+    provide { RealDisk } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-case")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        put("$root/Home/Library/Mail/app/package.json", 2)?
+        put("$root/Home/Library/Mail/app/node_modules/a.js", 5000)?
+        put("$root/Home/dev/package.json", 2)?
+        put("$root/Home/dev/node_modules/a.js", 5000)?
+        let right = run(scan_args("$root/Home"), .Some("$root/Home"))
+        let wrong = run(scan_args("$root/hOME"), .Some("$root/Home"))
+        assert right.out.contains("Home/dev/node_modules")
+        assert !right.out.contains("Library/Mail")
+        assert wrong.out == right.out
+    }
+}
