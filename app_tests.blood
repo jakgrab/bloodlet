@@ -335,3 +335,145 @@ test "an organ missing from a scan that skipped something returns to its place" 
     let npm = report([finding(.NpmCache, .Regrows, "/h/npm", 500)])
     assert saved_then_next(with_skip(npm)) == "saved: 3 tool:Docker, 5 tool:npm; next: 3 tool:Docker, 5 tool:npm"
 }
+
+test "a missing organ is saved but not drawn" {
+    let a = home_scan(npm_at_5_docker_at_3(), with_skip(report([finding(.NpmCache, .Regrows, "/h/npm", 500)])))
+    assert saves(a) == "3 tool:Docker, 5 tool:npm"
+    assert a.organs.len() == 1 && a.organs[0].key == "tool:npm"
+}
+
+test "an organ missing from a scan that skipped nothing loses its place" {
+    let npm = report([finding(.NpmCache, .Regrows, "/h/npm", 500)])
+    assert saved_then_next(npm) == "saved: 5 tool:npm; next: 0 tool:Docker, 5 tool:npm"
+}
+
+priv fn layout_of(keys: Vec<str>) -> bloodlet.organs.Layout {
+    let out = bloodlet.organs.Layout.empty()
+    for i in 0..keys.len() { out.slots.push(bloodlet.organs.Slot { key: keys[i].clone(), name: keys[i].clone(), place: i }) }
+    out
+}
+
+test "a new organ takes the lowest missing place only when all seven named places are held" {
+    let six: Vec<str> = ["tool:npm", "tool:Docker", "tool:pip", "tool:Yarn", "tool:Bun", "tool:Cargo"]
+    let seven = six.clone()
+    seven.push("tool:Go")
+    let found: Vec<bloodlet.Finding> = [finding(.DockerVolume, .Review, "/h/vol", 400), finding(.CargoCache, .Regrows, "/h/cargo", 300)]
+    let one_new = found.clone()
+    one_new.push(finding(.LargeFile, .Review, "/h/x", 200))
+    let two_new = one_new.clone()
+    two_new.push(finding(.LargeFile, .Review, "/h/y", 100))
+    assert saves(home_scan(layout_of(six), with_skip(report(one_new)))) == "0 tool:npm, 1 tool:Docker, 2 tool:pip, 3 tool:Yarn, 4 tool:Bun, 5 tool:Cargo, 6 item:/h/x"
+    assert saves(home_scan(layout_of(six), with_skip(report(two_new)))) == "0 item:/h/y, 1 tool:Docker, 2 tool:pip, 3 tool:Yarn, 4 tool:Bun, 5 tool:Cargo, 6 item:/h/x"
+    assert saves(home_scan(layout_of(seven), with_skip(report(two_new)))) == "0 item:/h/x, 1 tool:Docker, 2 item:/h/y, 3 tool:Yarn, 4 tool:Bun, 5 tool:Cargo, 6 tool:Go"
+}
+
+test "an organ that was split or merged is not kept as missing" {
+    let split = home_scan(layout_of(["tool:Xcode", "tool:npm", "tool:Docker"]), with_skip(two_builds_that_settle_apart()))
+    assert saves(split) == "0 item:/h/DD/a, 1 tool:npm, 2 tool:Docker, 3 item:/h/DD/b"
+    let tiny = report([finding(.LargeFile, .Review, "/h/big", 100000), finding(.NpmCache, .Regrows, "/h/npm", 10), finding(.PipCache, .Regrows, "/h/pip", 10)])
+    let merged = home_scan(layout_of(["tool:npm", "tool:Docker", "tool:pip", "item:/h/big"]), with_skip(tiny))
+    assert saves(merged) == "1 tool:Docker, 3 item:/h/big, 7 smaller"
+}
+
+test "a name seen only during a first scan is never saved" {
+    let a = scan_of("/h", bloodlet.organs.Layout.empty())
+    a.progress(report([finding(.LargeFile, .Review, "/h/folder/file", 100)]))
+    a.finish(with_skip(report([finding(.LargeFile, .Review, "/h/folder", 200)])))
+    assert saves(a) == "1 item:/h/folder"
+}
+
+priv struct Candidate {
+    kind: bloodlet.Kind
+    path: str
+    keys: Vec<str>
+}
+
+priv fn candidates() -> Vec<Candidate> {
+    let out: Vec<Candidate> = [
+        Candidate { kind: .NpmCache, path: "/h/npm", keys: ["tool:npm", "item:/h/npm"] },
+        Candidate { kind: .PipCache, path: "/h/pip", keys: ["tool:pip", "item:/h/pip"] },
+        Candidate { kind: .DockerVolume, path: "/h/vol", keys: ["tool:Docker", "kind:Docker volume", "item:/h/vol"] },
+        Candidate { kind: .DockerImage, path: "/h/image", keys: ["tool:Docker", "kind:Docker image", "item:/h/image"] },
+    ]
+    for i in 0..4u64 { out.push(Candidate { kind: .DerivedData, path: "/h/DD/$i", keys: ["tool:Xcode", "kind:Xcode DerivedData", "item:/h/DD/$i"] }) }
+    for i in 0..8u64 { out.push(Candidate { kind: .LargeFile, path: "/h/f$i", keys: ["item:/h/f$i"] }) }
+    out
+}
+
+priv fn random_layout(mut r: std.rand.Rng, pool: [Candidate]) -> bloodlet.organs.Layout {
+    let places: Vec<u64> = [0, 1, 2, 3, 4, 5, 6]
+    r.shuffle(mut places)
+    let out = bloodlet.organs.Layout.empty()
+    for i in 0..r.below(8) {
+        let from = pool[r.below(pool.len())]
+        let key = from.keys[r.below(from.keys.len())].clone()
+        if out.place_of(key).is_none() { out.slots.push(bloodlet.organs.Slot { key: key.clone(), name: key, place: places[i] }) }
+    }
+    if r.below(2) == 0 { out.slots.push(bloodlet.organs.Slot { key: "smaller", name: "Smaller things", place: 7 }) }
+    out
+}
+
+test "random scans never save two organs in one place, and smaller things stays last" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    let pool = candidates()
+    let saved = bloodlet.organs.Layout.empty()
+    let (kept, forgotten, dropped, merged, empty) = (0u64, 0u64, 0u64, 0u64, 0u64)
+    for round in 0..500u64 {
+        if round % 5 == 0 { saved = random_layout(mut r, pool) }
+        let odds = r.below(5)
+        let fs: Vec<bloodlet.Finding> = []
+        let found: Set<str> = Set.new()
+        for c in pool {
+            if r.below(4) >= odds { continue }
+            let bytes = match r.below(4) {
+                0 => r.below(3),
+                1 => 90_000 + r.below(90_000),
+                _ => 1000 + r.below(9000),
+            }
+            fs.push(finding(c.kind, .Review, c.path, bytes))
+            for k in c.keys { found.insert(k.clone()) }
+        }
+        let skipped = r.below(3) > 0
+        let a = home_scan(saved, if skipped { with_skip(report(fs)) } else { report(fs) })
+        let now = (a.settled ?? bloodlet.organs.Layout.empty()).clone()
+
+        let places: Set<u64> = Set.new()
+        let keys: Set<str> = Set.new()
+        for s in now.slots {
+            assert places.insert(s.place) && keys.insert(s.key.clone())
+            assert s.place < 8 && (s.place == 7) == (s.key == "smaller")
+        }
+        for o in a.organs {
+            assert now.place_of(o.key) == .Some(o.place)
+            if o.key == "smaller" { merged += 1 }
+            if saved.place_of(o.key) is .Some(p) { assert o.place == p }
+        }
+        if a.organs.is_empty() {
+            assert std.json.encode(now) == std.json.encode(saved)
+            empty += 1
+            continue
+        }
+        let named: u64 = 0
+        for s in now.slots { if s.place < 7 { named += 1 } }
+        let highest_forgotten: Option<u64> = .None
+        let lowest_kept: u64 = 7
+        for s in saved.slots {
+            if s.key == "smaller" || a.organ_by_key(s.key).is_some() { continue }
+            if found.contains(s.key) || !skipped {
+                assert now.place_of(s.key).is_none()
+                dropped += 1
+            } else if now.place_of(s.key) is .Some(p) {
+                assert p == s.place
+                lowest_kept = std.num.min(lowest_kept, p)
+                kept += 1
+            } else {
+                assert named == 7
+                highest_forgotten = .Some(std.num.max(highest_forgotten ?? 0, s.place))
+                forgotten += 1
+            }
+        }
+        if highest_forgotten is .Some(p) { assert p < lowest_kept }
+        saved = now
+    }
+    assert kept > 0 && forgotten > 0 && dropped > 0 && merged > 0 && empty > 0
+}
