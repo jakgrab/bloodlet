@@ -12,6 +12,13 @@ Tasks are [GitHub issues](https://github.com/jakgrab/bloodlet/issues).
 - Do what "Done when" says, and nothing from "Out of scope".
 - Put `Closes #N` in the body of the pull request.
 
+### Branches and commits
+
+- Name a branch `feature/<issue>-<slug>`, or `fix/<issue>-<slug>` for a bug: `feature/7-package-caches`. Keep the slug to a few lowercase words joined by hyphens.
+- For other work, use the commit type as the prefix: `docs/`, `refactor/`, `test/`, `perf/`, `build/`, `ci/` or `chore/`. Leave the number out if there is no issue: `docs/sandbox-guide`.
+- Write commits and pull request titles as [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `feat(rules): find package caches`. The branch prefix is `feature/`, but the commit type is `feat`.
+- The scope is optional. Use the part you changed, such as `rules`, `scan`, `gore` or `app`.
+
 The repository is public. Keep private notes, local paths and reference images out of issues and pull requests.
 
 ## Read first
