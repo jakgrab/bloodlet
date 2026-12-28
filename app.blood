@@ -53,10 +53,13 @@ pub struct App {
     pub scroll: f32
 }
 
+pub fn is_whole_home(root: str, home: str) -> bool { root == home }
+
 pub fn App.new(root: str, home: str, now: std.time.Timestamp, remembered: bloodlet.organs.Layout, capacity: Option<Capacity>) -> App {
     App {
         phase: .Scanning, root: root.clone(), home: home.clone(), now, capacity, read: 0, findings: [], skipped: [],
-        remembered: remembered.clone(), live: bloodlet.organs.Layout.empty(), settled: .None, organs: [], tallies: [], flipped: Set.new(),
+        remembered: if is_whole_home(root, home) { remembered.clone() } else { bloodlet.organs.Layout.empty() },
+        live: bloodlet.organs.Layout.empty(), settled: .None, organs: [], tallies: [], flipped: Set.new(),
         open: .None, rows: [], unread: false, scroll: 0.0,
     }
 }
@@ -84,7 +87,7 @@ pub fn App.finish(mut a: App, move report: bloodlet.scan.Report) {
     a.live = bloodlet.organs.follow(a.findings, a.remembered, a.live)
     let done = bloodlet.organs.settle(a.findings, a.live)
     a.organs = done.organs
-    a.settled = .Some(done.layout)
+    if is_whole_home(a.root, a.home) { a.settled = .Some(done.layout) }
     a.phase = .Done
     a.regroup()
 }
