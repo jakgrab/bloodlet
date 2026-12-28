@@ -1,0 +1,91 @@
+namespace bloodlet.scan
+
+priv fn tree() needs { std.sys.Fs } fails { std.sys.IoError } {
+    text("$DD/App-$SUFFIX/info.plist", PLIST)?
+    file("$DD/App-$SUFFIX/Build/Products/app", 10_000)?
+    file("$DD/App-$SUFFIX/Build/deep/deeper/x", 9000)?
+    file("$DD/ModuleCache.noindex/m", 1)?
+    file("$DD/SDKStatCaches.noindex/s", 8192)?
+    file("$HOME/other/a", 4096)?
+    file("$HOME/other/b/c", 4096)?
+}
+
+priv fn size_at(r: Report, path: str) -> Option<u64> {
+    for f in r.findings {
+        if path_of(f) == path { return .Some(f.allocated) }
+    }
+    .None
+}
+
+test "every snapshot is a part of the finished report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        tree()?
+        let seen: Vec<Report> = []
+        let done = scan_watched(HOME, HOME, { w =>
+            seen.push(w.report())
+            true
+        })?
+        let plain = scan(HOME, HOME)?
+        assert seen.len() > 3
+        assert done.total == plain.total
+        assert done.findings.len() == plain.findings.len() && done.skipped.len() == plain.skipped.len()
+        for i in 0..plain.findings.len() { assert done.findings[i].allocated == plain.findings[i].allocated }
+        let before: u64 = 0
+        for snap in seen {
+            assert snap.total >= before
+            before = snap.total
+            assert snap.total <= done.total
+            for f in snap.findings {
+                let final = size_at(done, path_of(f))
+                assert final.is_some() && f.allocated <= (final ?? 0)
+            }
+        }
+    }
+}
+
+test "a finding never gets smaller while the scan goes on" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        tree()?
+        let seen: Vec<Report> = []
+        let _ = scan_watched(HOME, HOME, { w =>
+            seen.push(w.report())
+            true
+        })?
+        for i in 1..seen.len() {
+            for f in seen[i - 1].findings {
+                let now = size_at(seen[i], path_of(f))
+                assert now.is_some() && (now ?? 0) >= f.allocated
+            }
+        }
+    }
+}
+
+test "a scan that was stopped has no report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        tree()?
+        let calls: u64 = 0
+        let stopped = stops({ _ =>
+            calls += 1
+            calls < 3
+        })?
+        assert stopped
+        assert calls == 3
+    }
+}
+
+priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
+    try {
+        let _ = scan_watched(HOME, HOME, tell)?
+        false
+    } catch {
+        Stopped { .. } => true,
+        _ => ?,
+    }
+}
+
+test "stopping at once also leaves no report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        tree()?
+        assert stops({ _ => false })?
+    }
+}
