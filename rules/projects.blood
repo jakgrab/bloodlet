@@ -1,0 +1,172 @@
+/// Folders that build tools and package managers make in a project, such as `node_modules` and
+/// `target`. A folder with that name is proof only when the file that tool needs is beside it.
+namespace bloodlet.rules.projects
+
+priv struct Row {
+    folder: str
+    /// The plain file that must be beside the folder.
+    proof: str
+    kind: bloodlet.Kind
+}
+
+/// The first matching row wins. `build` is not claimed beside `package.json`, `CMakeLists.txt`,
+/// `setup.py` or `settings.gradle`, and `env` is left to `judge_python_env`: people keep their own
+/// files in those folders.
+priv const ROWS: [Row; 20] = [
+    Row { folder: "node_modules", proof: "package.json", kind: .NodeModules },
+    Row { folder: "target", proof: "Cargo.toml", kind: .RustTarget },
+    Row { folder: "target", proof: "pom.xml", kind: .BuildFolder },
+    Row { folder: "build", proof: "build.gradle", kind: .BuildFolder },
+    Row { folder: "build", proof: "build.gradle.kts", kind: .BuildFolder },
+    Row { folder: "build", proof: "pubspec.yaml", kind: .BuildFolder },
+    Row { folder: ".gradle", proof: "build.gradle", kind: .GradleProjectCache },
+    Row { folder: ".gradle", proof: "build.gradle.kts", kind: .GradleProjectCache },
+    Row { folder: ".gradle", proof: "settings.gradle", kind: .GradleProjectCache },
+    Row { folder: ".gradle", proof: "settings.gradle.kts", kind: .GradleProjectCache },
+    Row { folder: "Pods", proof: "Podfile", kind: .Pods },
+    Row { folder: ".dart_tool", proof: "pubspec.yaml", kind: .DartTool },
+    Row { folder: ".venv", proof: "pyproject.toml", kind: .PythonEnv },
+    Row { folder: ".venv", proof: "requirements.txt", kind: .PythonEnv },
+    Row { folder: ".venv", proof: "Pipfile", kind: .PythonEnv },
+    Row { folder: ".venv", proof: "setup.py", kind: .PythonEnv },
+    Row { folder: "venv", proof: "pyproject.toml", kind: .PythonEnv },
+    Row { folder: "venv", proof: "requirements.txt", kind: .PythonEnv },
+    Row { folder: "venv", proof: "Pipfile", kind: .PythonEnv },
+    Row { folder: "venv", proof: "setup.py", kind: .PythonEnv },
+]
+
+/// Where a folder is decides how far to trust what is beside it.
+@derive(Copy)
+priv enum Place {
+    Plain
+    /// Where apps keep their own files, so a claim there is only a guess.
+    AppManaged
+    /// Inside an installed package or app, or the home folder itself.
+    NotAProject
+}
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> {
+    [
+        bloodlet.rules.Rule.Folder { name: "projects.beside", judge: judge_beside },
+        bloodlet.rules.Rule.Folder { name: "projects.next", judge: judge_next },
+        bloodlet.rules.Rule.Folder { name: "projects.python_env", judge: judge_python_env },
+    ]
+}
+
+/// A folder whose name and a file beside it say which tool made it.
+priv fn judge_beside(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> = []
+    for e in folder.entries {
+        if !e.is_dir() { continue }
+        for row in ROWS {
+            if row.folder == e.name && folder.has_file(row.proof) {
+                let place = place_of(folder)
+                if place is .NotAProject { return .Pass }
+                claims.push(claim(folder, row.kind, e.name, "named ${e.name} and is beside ${row.proof}", place))
+                break
+            }
+        }
+    }
+    if claims.is_empty() { .Pass } else { .Found(claims) }
+}
+
+/// `.next` beside a `package.json` that lists `next`.
+priv fn judge_next(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if !folder.has_folder(".next") || !folder.has_file("package.json") { return .Pass }
+    let place = place_of(folder)
+    if place is .NotAProject { return .Pass }
+    let manifest = folder.at("package.json")
+    match answers.text(manifest) {
+        .NotAsked => .Ask([.Text(manifest)]),
+        .Unknown(_) => .Pass,
+        .Known(text) => if lists_next(text) {
+            .Found([claim(folder, .NextBuild, ".next", "named .next and is beside a package.json that lists next", place)])
+        } else {
+            .Pass
+        },
+    }
+}
+
+/// Any folder that holds the `pyvenv.cfg` Python writes into every environment. It is a guess
+/// because nothing says the project is beside it.
+priv fn judge_python_env(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if !folder.has_file("pyvenv.cfg") || !(place_of(folder) is .Plain) { return .Pass }
+    let config = folder.at("pyvenv.cfg")
+    match answers.text(config) {
+        .NotAsked => .Ask([.Text(config)]),
+        .Unknown(_) => .Pass,
+        .Known(text) => if has_home_line(text) {
+            let project = (try std.path.parent(folder.path)).ok()
+            .Found([bloodlet.rules.Claim {
+                kind: .PythonEnv,
+                target: .Folder,
+                reason: "It holds a pyvenv.cfg with a home line, which Python writes into every virtual environment",
+                unsure: true,
+                project,
+            }])
+        } else {
+            .Pass
+        },
+    }
+}
+
+/// A claim on `name` inside the project folder.
+priv fn claim(folder: bloodlet.rules.Folder, kind: bloodlet.Kind, name: str, seen: str, place: Place) -> bloodlet.rules.Claim<bloodlet.rules.Target> {
+    let managed = place is .AppManaged
+    bloodlet.rules.Claim {
+        kind,
+        target: .Inside(name.clone()),
+        reason: if managed { "It is $seen, in a place where apps keep their own files" } else { "It is $seen" },
+        unsure: managed,
+        project: .Some(folder.path.clone()),
+    }
+}
+
+priv fn place_of(folder: bloodlet.rules.Folder) -> Place {
+    for part in folder.path.split("/") {
+        if part == "node_modules" || part.ends_with(".app") { return .NotAProject }
+    }
+    if folder.path == folder.home { return .NotAProject }
+    if app_managed(folder) { .AppManaged } else { .Plain }
+}
+
+priv fn app_managed(folder: bloodlet.rules.Folder) -> bool {
+    if folder.in_home() is .Some(rest) {
+        let first = rest.split("/")[0]
+        return first.starts_with(".") || first == "Library"
+    }
+    for root in ["/opt", "/usr/local", "/Library", "/Applications"] {
+        if folder.path == root || folder.path.starts_with("$root/") { return true }
+    }
+    false
+}
+
+/// Whether `next` is a key of `dependencies` or `devDependencies`. A document that doesn't parse
+/// lists nothing.
+priv fn lists_next(text: str) -> bool {
+    for section in ["dependencies", "devDependencies"] {
+        let found = try {
+            let root = std.json.Cursor.new(std.bytes.of_str(text))
+            match root.opt_field(section)? {
+                .Some(deps) => deps.opt_field("next")?.is_some(),
+                .None => false,
+            }
+        } catch {
+            std.json.Bad { .. } => false,
+        }
+        if found { return true }
+    }
+    false
+}
+
+/// A line `home = <path>`, which every environment's `pyvenv.cfg` has.
+priv fn has_home_line(text: str) -> bool {
+    for line in text.lines() {
+        let l = line.trim()
+        if !l.starts_with("home") { continue }
+        let rest: view str = l[4..]
+        let after = rest.trim()
+        if after.starts_with("=") && !after[1..].trim().is_empty() { return true }
+    }
+    false
+}

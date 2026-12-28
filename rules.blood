@@ -173,6 +173,7 @@ pub enum Rule {
 pub fn all() -> Vec<Rule> {
     let rules: Vec<Rule> = []
     rules.append_move(bloodlet.rules.derived_data.rules())
+    rules.append_move(bloodlet.rules.package_caches.rules())
     rules.append_move(bloodlet.rules.ai_tools.rules())
     rules.append_move(bloodlet.rules.clutter.rules())
     rules.append_move(bloodlet.rules.git.rules())
@@ -181,6 +182,8 @@ pub fn all() -> Vec<Rule> {
     rules.append_move(bloodlet.rules.mobile.rules())
     rules.append_move(bloodlet.rules.test_browsers.rules())
     rules.append_move(bloodlet.rules.toolchains.rules())
+    // Last: an `.Inside` claim blocks a later rule from claiming the whole folder, such as an abandoned agent worktree.
+    rules.append_move(bloodlet.rules.projects.rules())
     rules
 }
 
