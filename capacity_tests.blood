@@ -1,0 +1,29 @@
+namespace bloodlet.capacity
+
+test "the fields of a statfs record are read in place" {
+    let raw = Vec.filled(2168u64, 0u8)
+    raw[0] = 0x00
+    raw[1] = 0x10
+    raw[8] = 100
+    raw[24] = 40
+    let c = capacity_of(raw) ?? bloodlet.app.Capacity { used: 0, total: 0 }
+    assert c.total == 100 * 4096
+    assert c.used == 60 * 4096
+}
+
+test "a record that makes no sense is no answer" {
+    let raw = Vec.filled(2168u64, 0u8)
+    assert capacity_of(raw).is_none()
+    raw[0] = 1
+    raw[8] = 10
+    raw[24] = 11
+    assert capacity_of(raw).is_none()
+}
+
+test "macOS answers for the root folder" {
+    provide { Mac } {
+        let c = of("/") ?? bloodlet.app.Capacity { used: 0, total: 0 }
+        assert c.total > 0 && c.used > 0 && c.used <= c.total
+        assert of("/no/such/folder/anywhere").is_none()
+    }
+}
