@@ -1,0 +1,62 @@
+namespace bloodlet.memory
+
+priv fn sample() -> bloodlet.organs.Layout {
+    bloodlet.organs.Layout { slots: [
+        bloodlet.organs.Slot { key: "project:/h/dev/shop", name: "shop", place: 3 },
+        bloodlet.organs.Slot { key: "tool:Docker", name: "Docker \"quoted\" é", place: 0 },
+        bloodlet.organs.Slot { key: "smaller", name: "Smaller things", place: 7 },
+    ] }
+}
+
+test "a saved layout loads again" {
+    provide { std.sys.MemFs } {
+        save("/h", sample())?
+        let back = load("/h")
+        assert back.slots.len() == 3
+        assert back.slots[0].key == "project:/h/dev/shop" && back.slots[0].place == 3
+        assert back.slots[1].name == "Docker \"quoted\" é"
+        assert back.slots[2].place == 7
+    }
+}
+
+test "a missing or damaged file is an empty layout" {
+    provide { std.sys.MemFs } {
+        assert load("/h").slots.is_empty()
+        std.sys.Fs.make_dir_all("/h/Library/Application Support/Bloodlet")?
+        for body in ["", "not json", "{\"slots\": 3}", "{\"slots\": [{\"key\": 1}]}"] {
+            std.sys.write_text(file("/h"), body)?
+            assert load("/h").slots.is_empty()
+        }
+    }
+}
+
+test "places that can't be trusted are dropped on load" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/h/Library/Application Support/Bloodlet")?
+        std.sys.write_text(file("/h"), "{\"slots\":[{\"key\":\"a\",\"name\":\"a\",\"place\":2},{\"key\":\"b\",\"name\":\"b\",\"place\":2},{\"key\":\"c\",\"name\":\"c\",\"place\":9},{\"key\":\"d\",\"name\":\"d\",\"place\":7},{\"key\":\"a\",\"name\":\"a\",\"place\":4}]}")?
+        let back = load("/h")
+        assert back.slots.len() == 1
+        assert back.slots[0].key == "a" && back.slots[0].place == 2
+    }
+}
+
+test "forgetting writes an empty layout and removes nothing" {
+    provide { std.sys.MemFs } {
+        save("/h", sample())?
+        std.sys.write_text("/h/Library/Application Support/Bloodlet/other.txt", "keep")?
+        forget("/h")?
+        assert load("/h").slots.is_empty()
+        assert std.sys.Fs.exists(file("/h"))?
+        assert std.sys.Fs.read_text("/h/Library/Application Support/Bloodlet/other.txt")? == "keep"
+    }
+}
+
+test "saving over an old file leaves no temporary file behind" {
+    provide { std.sys.MemFs } {
+        save("/h", sample())?
+        save("/h", bloodlet.organs.Layout.empty())?
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list("/h/Library/Application Support/Bloodlet")? { names.push(e.name.clone()) }
+        assert names == ["organs.json"]
+    }
+}

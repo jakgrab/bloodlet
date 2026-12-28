@@ -78,19 +78,37 @@ pub struct Organ {
 }
 
 /// Where each remembered organ hangs.
+@derive(std.Json)
 pub struct Slot {
     pub key: str
     pub name: str
     pub place: u64
 }
 
+@derive(std.Json)
 pub struct Layout {
     pub slots: Vec<Slot>
 }
 
 pub fn Layout.empty() -> Layout { Layout { slots: [] } }
 
-fn Layout.place_of(l: Layout, key: str) -> Option<u64> {
+/// What can be trusted of a layout read from a file: no two organs in one place or under one key,
+/// no place past the last, and only "Smaller things" in the last.
+pub fn Layout.cleaned(l: Layout) -> Layout {
+    let out = Layout.empty()
+    let places: Set<u64> = Set.new()
+    let keys: Set<str> = Set.new()
+    for s in l.slots {
+        let last = s.place == PLACES - 1
+        if s.place >= PLACES || last != (s.key == SMALLER) || places.contains(s.place) || keys.contains(s.key) { continue }
+        places.insert(s.place)
+        keys.insert(s.key.clone())
+        out.slots.push(Slot { key: s.key.clone(), name: s.name.clone(), place: s.place })
+    }
+    out
+}
+
+pub fn Layout.place_of(l: Layout, key: str) -> Option<u64> {
     for s in l.slots {
         if s.key == key { return .Some(s.place) }
     }
