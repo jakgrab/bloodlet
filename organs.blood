@@ -1,0 +1,313 @@
+/// Turns findings into organs: one for each of the biggest things found that goes by one name.
+///
+/// Everything here is pure. Which organ a finding is in comes from the findings alone. The places
+/// organs take (0 to 7, as laid out in `view.blood`) come from the findings and from a `Layout`
+/// remembered from the last scan, so a second scan of the same disk shows the same organs in the
+/// same places. During a scan `follow` and `assign` only add to the organs and grow them. `settle`
+/// decides the final organs once, when the scan ends.
+namespace bloodlet.organs
+
+/// How many organs a body has. The last place always holds "Smaller things".
+pub const PLACES: u64 = 8
+priv const SMALLER: str = "smaller"
+priv const SMALLER_NAME: str = "Smaller things"
+
+/// What a finding's organ is named after.
+pub enum Naming {
+    /// A program or a kind of thing, such as "Xcode" or "Docker".
+    Tool(str)
+    /// The project folder it belongs to.
+    Project
+    /// The file or folder itself.
+    Item
+}
+
+/// The naming of `kind`. Its match has no catch-all, so a new `Kind` can't be added without one.
+pub fn naming(kind: bloodlet.Kind) -> Naming {
+    match kind {
+        .AppCache => .Item
+        .OldLog | .CrashReport => .Tool("Logs")
+        .LargeFile | .UnopenedFile | .DownloadedInstaller | .AppLeftover | .DuplicateFile | .DeviceBackup => .Item
+        .TrashContents => .Tool("Trash")
+        .DerivedData | .DeviceSupport | .XcodeArchive => .Tool("Xcode")
+        .NodeModules | .RustTarget | .BuildFolder | .GradleProjectCache | .Pods | .DartTool | .NextBuild | .PythonEnv => .Project
+        .NpmCache => .Tool("npm")
+        .PnpmStore => .Tool("pnpm")
+        .YarnCache => .Tool("Yarn")
+        .BunCache => .Tool("Bun")
+        .CargoCache => .Tool("Cargo")
+        .GoCache => .Tool("Go")
+        .PipCache => .Tool("pip")
+        .UvCache => .Tool("uv")
+        .GradleCache => .Tool("Gradle")
+        .MavenRepository => .Tool("Maven")
+        .CocoaPodsCache => .Tool("CocoaPods")
+        .PubCache => .Tool("Dart")
+        .HomebrewCache => .Tool("Homebrew")
+        .BloodCache => .Tool("Blood")
+        .DockerImage | .DockerVolume | .DockerBuildCache => .Tool("Docker")
+        .GitWorktree | .BloatedRepository | .LfsObjects | .DuplicateClone | .AgentWorktree => .Project
+        .AgentSessionLog => .Tool("Coding agents")
+        .EditorWorkspaceStorage => .Tool("Editors")
+        .AiToolCache => .Tool("AI tools")
+        .OllamaModel => .Tool("Ollama")
+        .LmStudioModel => .Tool("LM Studio")
+        .HuggingFaceModel => .Tool("Hugging Face")
+        .CondaEnv | .CondaPackageCache => .Tool("Conda")
+        .TrainingCheckpoint => .Item
+        .SimulatorRuntime | .OrphanSimulator => .Tool("Simulators")
+        .AndroidSystemImage | .AndroidEmulator | .AndroidNdk | .AndroidBuildTools => .Tool("Android")
+        .OutdatedTestBrowser | .AbandonedTestBrowsers => .Tool("Test browsers")
+        .ToolchainVersion | .ToolchainDownload => .Tool("Language versions")
+        .ICloudCopy | .MacosInstaller | .ScreenRecording | .UnpackedArchive => .Item
+    }
+}
+
+/// One organ: the findings that go by one name.
+pub struct Organ {
+    pub key: str
+    pub name: str
+    /// 0 to 7. 7 is "Smaller things".
+    pub place: u64 = 0
+    /// Positions in the findings it was made from.
+    pub members: Vec<u64>
+    /// Allocated bytes of its members. At least this much when `unread` is above 0.
+    pub bytes: u64
+    /// Things inside its members that weren't read.
+    pub unread: u64 = 0
+}
+
+/// Where each remembered organ hangs.
+pub struct Slot {
+    pub key: str
+    pub name: str
+    pub place: u64
+}
+
+pub struct Layout {
+    pub slots: Vec<Slot>
+}
+
+pub fn Layout.empty() -> Layout { Layout { slots: [] } }
+
+fn Layout.place_of(l: Layout, key: str) -> Option<u64> {
+    for s in l.slots {
+        if s.key == key { return .Some(s.place) }
+    }
+    .None
+}
+
+/// What a scan ended with: the organs and where they hang. Save `layout` for the next scan.
+pub struct Settled {
+    pub layout: Layout
+    pub organs: Vec<Organ>
+}
+
+/// Whether a finding is shown. Something of no size that was read in full isn't.
+pub fn is_shown(f: bloodlet.Finding) -> bool { f.allocated > 0 || f.unread > 0 }
+
+/// What stands for a finding's place for good, even as sizes change: the path, or the owner and name.
+pub fn place_id(f: bloodlet.Finding) -> str {
+    match f.place {
+        .Path { path, .. } => path.clone(),
+        .Owned { owner, name } => "${owner}:$name",
+    }
+}
+
+priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
+
+/// A finding's names, from the most specific to the least: itself, its part of a big group, its group.
+priv struct Keys {
+    item: str
+    part: str
+    part_name: str
+    group: str
+    group_name: str
+}
+
+priv fn keys_of(f: bloodlet.Finding) -> Keys {
+    let id = place_id(f)
+    let item_name = match f.place {
+        .Path { path, .. } => last_part(path),
+        .Owned { name, .. } => name.clone(),
+    }
+    let (part, part_name) = match f.project {
+        .Some(p) => ("project:$p", last_part(p)),
+        .None => ("kind:${f.kind.facts().label}", f.kind.facts().label.clone()),
+    }
+    let (group, group_name) = match naming(f.kind) {
+        .Tool(t) => ("tool:$t", t.clone()),
+        .Item => ("item:$id", item_name.clone()),
+        .Project => {
+            let home = match f.project {
+                .Some(p) => p.clone(),
+                .None => match f.place {
+                    .Path { path, .. } => std.path.parent(path) ?? path.clone(),
+                    .Owned { name, .. } => name.clone(),
+                },
+            }
+            ("project:$home", last_part(home))
+        },
+    }
+    Keys { item: "item:$id", part, part_name, group, group_name }
+}
+
+priv struct Gather {
+    list: Vec<Organ>
+    at: Map<str, u64>
+}
+
+priv fn Gather.new() -> Gather { Gather { list: [], at: Map.new() } }
+
+priv fn Gather.add(mut g: Gather, key: str, name: str, i: u64, f: bloodlet.Finding) {
+    if g.at.lookup(key) is .Some(j) {
+        g.list[j].members.push(i)
+        g.list[j].bytes += f.allocated
+        g.list[j].unread += f.unread
+        return
+    }
+    g.at.insert(key.clone(), g.list.len())
+    g.list.push(Organ { key: key.clone(), name: name.clone(), members: [i], bytes: f.allocated, unread: f.unread })
+}
+
+priv fn bigger(a: Organ, b: Organ) -> Ordering {
+    match std.Ord.cmp(b.bytes, a.bytes) {
+        .Equal => std.Ord.cmp(a.key, b.key),
+        order => order,
+    }
+}
+
+/// The organs the findings make, biggest first, without places. "Smaller things" comes last.
+priv fn arrange(findings: [bloodlet.Finding]) -> Vec<Organ> {
+    let all = Gather.new()
+    let total: u64 = 0
+    for i in 0..findings.len() {
+        let f = findings[i]
+        if !is_shown(f) { continue }
+        let k = keys_of(f)
+        all.add(k.group, k.group_name, i, f)
+        total += f.allocated
+    }
+    all.list.sort_by(bigger)
+    let groups = divide_dominant(move all, findings, total)
+    groups.list.sort_by(bigger)
+    let named: Vec<Organ> = []
+    let small: Vec<Organ> = []
+    for g in move groups.list {
+        if g.bytes * 50 < total { small.push(g) } else { named.push(g) }
+    }
+    if small.len() == 1 { demote(mut small, mut named) }
+    while named.len() > PLACES - 1 {
+        demote(mut named, mut small)
+        if small.len() == 1 { demote(mut named, mut small) }
+    }
+    let out = named
+    if !small.is_empty() {
+        let merged = Organ { key: SMALLER.clone(), name: SMALLER_NAME.clone(), place: PLACES - 1, members: [], bytes: 0 }
+        for g in move small {
+            merged.bytes += g.bytes
+            merged.unread += g.unread
+            merged.members.append_move(g.members)
+        }
+        out.push(merged)
+    }
+    out
+}
+
+/// Moves the last of `from` to the end of `to`.
+priv fn demote(mut from: Vec<Organ>, mut to: Vec<Organ>) {
+    if (try from.pop()).ok() is .Some(g) { to.push(g) }
+}
+
+/// When one group holds more than half of what was found and has more than one finding, its parts
+/// take its place: by project where that is known, otherwise by kind, and if that gives one part,
+/// by finding. A part that is a project joins the group of that project, if there is one.
+priv fn divide_dominant(move all: Gather, findings: [bloodlet.Finding], total: u64) -> Gather {
+    if all.list.is_empty() || all.list[0].bytes * 2 <= total || all.list[0].members.len() < 2 { return all }
+    let big = all.list[0].clone()
+    let kinds: Set<str> = Set.new()
+    for i in big.members { kinds.insert(keys_of(findings[i]).part.clone()) }
+    let out = Gather.new()
+    for j in 1..all.list.len() {
+        let g = all.list[j].clone()
+        out.at.insert(g.key.clone(), out.list.len())
+        out.list.push(g)
+    }
+    for i in big.members {
+        let k = keys_of(findings[i])
+        if kinds.len() > 1 { out.add(k.part, k.part_name, i, findings[i]) } else { out.add(k.item, last_item(findings[i]), i, findings[i]) }
+    }
+    out
+}
+
+priv fn last_item(f: bloodlet.Finding) -> str {
+    match f.place {
+        .Path { path, .. } => last_part(path),
+        .Owned { name, .. } => name.clone(),
+    }
+}
+
+/// The organs of a finished scan, and where they hang. Where an organ was remembered in `remembered`
+/// it keeps its place. The rest take free places, biggest first. The same findings in any order
+/// give the same result.
+pub fn settle(findings: [bloodlet.Finding], remembered: Layout) -> Settled {
+    let organs = arrange(findings)
+    let taken: Set<u64> = Set.new()
+    let placed: Vec<Organ> = []
+    let waiting: Vec<Organ> = []
+    for o in move organs {
+        if o.key == SMALLER {
+            placed.push(Organ { place: PLACES - 1, ..o })
+            continue
+        }
+        let kept = remembered.place_of(o.key) ?? PLACES
+        if kept < PLACES - 1 && taken.insert(kept) { placed.push(Organ { place: kept, ..o }) } else { waiting.push(o) }
+    }
+    let next: u64 = 0
+    for o in move waiting {
+        while taken.contains(next) { next += 1 }
+        taken.insert(next)
+        placed.push(Organ { place: next, ..o })
+    }
+    placed.sort_by { a, b => std.Ord.cmp(a.place, b.place) }
+    let layout = Layout { slots: [] }
+    for o in placed { layout.slots.push(Slot { key: o.key.clone(), name: o.name.clone(), place: o.place }) }
+    Settled { layout, organs: placed }
+}
+
+/// During a scan: the layout to show. With a remembered layout that is the remembered one, and nothing
+/// new gets a place. Without one, a group seen for the first time takes the next free place, in the
+/// order of `findings`, until the named places run out. `live` is what was shown before.
+pub fn follow(findings: [bloodlet.Finding], remembered: Layout, live: Layout) -> Layout {
+    if !remembered.slots.is_empty() { return remembered.clone() }
+    let out = live.clone()
+    let named: u64 = out.slots.len()
+    for f in findings {
+        if !is_shown(f) || named >= PLACES - 1 { continue }
+        let k = keys_of(f)
+        if out.place_of(k.group).is_some() { continue }
+        out.slots.push(Slot { key: k.group.clone(), name: k.group_name.clone(), place: named })
+        named += 1
+    }
+    out
+}
+
+/// The organs of `layout` with the findings in them. A finding goes to the most specific of its names
+/// that `layout` has, and otherwise to "Smaller things". An organ with no findings is left out.
+pub fn assign(findings: [bloodlet.Finding], layout: Layout) -> Vec<Organ> {
+    let all = Gather.new()
+    for i in 0..findings.len() {
+        let f = findings[i]
+        if !is_shown(f) { continue }
+        let k = keys_of(f)
+        if layout.place_of(k.item).is_some() { all.add(k.item, last_item(f), i, f) }
+        else if layout.place_of(k.part).is_some() { all.add(k.part, k.part_name, i, f) }
+        else if layout.place_of(k.group).is_some() { all.add(k.group, k.group_name, i, f) }
+        else { all.add(SMALLER.clone(), SMALLER_NAME.clone(), i, f) }
+    }
+    for o in mut all.list {
+        o.place = layout.place_of(o.key) ?? PLACES - 1
+    }
+    all.list.sort_by { a, b => std.Ord.cmp(a.place, b.place) }
+    all.list
+}

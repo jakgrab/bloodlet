@@ -1,0 +1,288 @@
+namespace bloodlet.organs
+
+priv fn find(kind: bloodlet.Kind, path: str, bytes: u64, project: Option<str>) -> bloodlet.Finding {
+    bloodlet.Finding {
+        kind, class: .Regrows, place: .Path { path: path.clone(), id: std.sys.FileId { dev: 1, low: bytes } },
+        allocated: bytes, reason: "seen", project: project.clone(),
+    }
+}
+
+priv fn xcode(project: str, bytes: u64) -> bloodlet.Finding {
+    find(.DerivedData, "/h/DD/${project}-abc", bytes, .Some("/h/dev/$project"))
+}
+
+priv fn got(settled: Settled, name: str) -> Organ { got_in(settled.organs, name) }
+
+priv fn sum_of(organs: [Organ]) -> u64 {
+    let n: u64 = 0
+    for o in organs { n += o.bytes }
+    n
+}
+
+priv fn shown_sum(findings: [bloodlet.Finding]) -> u64 {
+    let n: u64 = 0
+    for f in findings { if is_shown(f) { n += f.allocated } }
+    n
+}
+
+priv fn same_layout(a: Layout, b: Layout) -> bool {
+    if a.slots.len() != b.slots.len() { return false }
+    for i in 0..a.slots.len() {
+        if a.slots[i].key != b.slots[i].key || a.slots[i].place != b.slots[i].place || a.slots[i].name != b.slots[i].name { return false }
+    }
+    true
+}
+
+/// Fifteen groups of different sizes, six of them tiny, and one finding of each.
+priv fn varied() -> Vec<bloodlet.Finding> {
+    let out: Vec<bloodlet.Finding> = []
+    let sizes: [u64; 15] = [900, 800, 700, 650, 600, 500, 450, 400, 300, 5, 4, 3, 2, 1, 1]
+    for i in 0..15u64 {
+        out.push(find(.LargeFile, "/h/file$i", sizes[i] * 1000, .None))
+    }
+    out
+}
+
+test "a group over half of everything splits by project" {
+    let fs = [xcode("atlas", 600), xcode("harbor", 300), find(.DerivedData, "/h/DD/ModuleCache", 50, .None), find(.NpmCache, "/h/npm", 40, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "Xcode").key.is_empty()
+    assert got(s, "atlas").bytes == 600
+    assert got(s, "harbor").bytes == 300
+    assert got(s, "Xcode DerivedData").bytes == 50
+    assert got(s, "npm").bytes == 40
+    assert sum_of(s.organs) == shown_sum(fs)
+}
+
+test "a group under half stays whole" {
+    let fs = [xcode("atlas", 300), xcode("harbor", 200), find(.NpmCache, "/h/npm", 600, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "Xcode").bytes == 500
+    assert got(s, "atlas").key.is_empty()
+}
+
+test "a group of one finding can't be divided" {
+    let fs = [find(.DockerVolume, "/h/vol", 900, .None), find(.NpmCache, "/h/npm", 100, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "Docker").bytes == 900
+}
+
+test "a dominating group with one project splits by finding" {
+    let fs = [xcode("atlas", 600), find(.DerivedData, "/h/DD/Other-abc", 300, .Some("/h/dev/atlas")), find(.NpmCache, "/h/npm", 100, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "Xcode").key.is_empty()
+    assert got(s, "atlas-abc").bytes == 600
+    assert got(s, "Other-abc").bytes == 300
+}
+
+test "a project part joins the group of that project" {
+    let fs = [xcode("shop", 600), xcode("blog", 200), find(.NodeModules, "/h/dev/shop/node_modules", 150, .None), find(.NpmCache, "/h/npm", 50, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "shop").bytes == 750
+    assert got(s, "shop").members.len() == 2
+    assert got(s, "blog").bytes == 200
+    assert sum_of(s.organs) == 1000
+}
+
+test "tiny groups merge into smaller things, and it can be opened" {
+    let fs = varied()
+    let s = settle(fs, Layout.empty())
+    let small = got(s, "Smaller things")
+    assert small.place == 7
+    assert small.members.len() >= 5
+    assert sum_of(s.organs) == shown_sum(fs)
+    assert s.organs.len() <= 8
+    for o in s.organs { assert !o.members.is_empty() }
+}
+
+test "one tiny group keeps its name when there is room" {
+    let fs = [find(.LargeFile, "/h/big", 5000, .None), find(.LargeFile, "/h/mid", 3000, .None), find(.LargeFile, "/h/tiny", 1, .None)]
+    let s = settle(fs, Layout.empty())
+    assert got(s, "tiny").bytes == 1
+    assert got(s, "Smaller things").key.is_empty()
+}
+
+test "no more than eight organs, and never one group alone in smaller things" {
+    for n in 1..30u64 {
+        let fs: Vec<bloodlet.Finding> = []
+        for i in 0..n { fs.push(find(.LargeFile, "/h/f$i", 1000 + i, .None)) }
+        let s = settle(fs, Layout.empty())
+        assert s.organs.len() <= 8
+        assert sum_of(s.organs) == shown_sum(fs)
+        let small = got(s, "Smaller things")
+        if !small.key.is_empty() {
+            assert small.members.len() >= 2
+            assert small.place == 7
+        }
+        let places: Set<u64> = Set.new()
+        for o in s.organs { assert places.insert(o.place) }
+    }
+}
+
+test "exactly eight groups merge the two smallest" {
+    let fs: Vec<bloodlet.Finding> = []
+    for i in 0..8u64 { fs.push(find(.LargeFile, "/h/f$i", 1000 + i, .None)) }
+    let s = settle(fs, Layout.empty())
+    assert s.organs.len() == 7
+    assert got(s, "Smaller things").members.len() == 2
+    assert got(s, "Smaller things").bytes == 1000 + 1001
+}
+
+test "a finding with no size and nothing unread is not shown, but an unread one is" {
+    let seen = find(.LargeFile, "/h/seen", 0, .None)
+    let gap = bloodlet.Finding { unread: 3, ..find(.LargeFile, "/h/gap", 0, .None) }
+    let s = settle([find(.LargeFile, "/h/real", 900, .None), seen, gap], Layout.empty())
+    assert s.organs.len() == 2
+    assert got(s, "gap").unread == 3
+    assert got(s, "gap").bytes == 0
+    assert got(s, "seen").key.is_empty()
+    assert settle([find(.LargeFile, "/h/seen", 0, .None)], Layout.empty()).organs.is_empty()
+}
+
+test "projects with the same folder name stay apart" {
+    let fs = [find(.NodeModules, "/h/a/app/node_modules", 500, .None), find(.NodeModules, "/h/b/app/node_modules", 400, .None)]
+    let s = settle(fs, Layout.empty())
+    assert s.organs.len() == 2
+    assert s.organs[0].name == "app" && s.organs[1].name == "app"
+    assert s.organs[0].key != s.organs[1].key
+}
+
+test "one finding makes one organ, and none make none" {
+    let s = settle([find(.LargeFile, "/h/one", 10, .None)], Layout.empty())
+    assert s.organs.len() == 1 && s.organs[0].name == "one" && s.organs[0].place == 0
+    let none = settle([], Layout.empty())
+    assert none.organs.is_empty() && none.layout.slots.is_empty()
+}
+
+test "the same findings in any order give the same layout" {
+    let fs = varied()
+    fs.push(xcode("atlas", 2_000_000))
+    fs.push(xcode("harbor", 1_000_000))
+    let base = settle(fs, Layout.empty())
+    let reversed: Vec<bloodlet.Finding> = []
+    for i in 0..fs.len() { reversed.push(fs[fs.len() - 1 - i].clone()) }
+    let turned: Vec<bloodlet.Finding> = []
+    for i in 0..fs.len() { turned.push(fs[(i + 7) % fs.len()].clone()) }
+    assert same_layout(base.layout, settle(reversed, Layout.empty()).layout)
+    assert same_layout(base.layout, settle(turned, Layout.empty()).layout)
+}
+
+test "ties between equal sizes are broken by key" {
+    let a = [find(.LargeFile, "/h/b", 500, .None), find(.LargeFile, "/h/a", 500, .None)]
+    let s = settle(a, Layout.empty())
+    assert s.organs[0].name == "a" && s.organs[0].place == 0
+    assert s.organs[1].name == "b" && s.organs[1].place == 1
+}
+
+test "remembered places survive a change of size" {
+    let fs = [find(.LargeFile, "/h/a", 900, .None), find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/c", 700, .None)]
+    let first = settle(fs, Layout.empty())
+    let grown = [find(.LargeFile, "/h/a", 100, .None), find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/c", 700, .None), find(.LargeFile, "/h/d", 950, .None)]
+    let second = settle(grown, first.layout)
+    for o in first.organs { assert got(second, o.name).place == o.place }
+    assert got(second, "d").place == 3
+}
+
+test "a place held by a name that is gone is free again" {
+    let first = settle([find(.LargeFile, "/h/a", 900, .None), find(.LargeFile, "/h/b", 800, .None)], Layout.empty())
+    let second = settle([find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/z", 100, .None)], first.layout)
+    assert got(second, "b").place == 1
+    assert got(second, "z").place == 0
+}
+
+test "a bad remembered layout can't put two organs in one place or a named one in the last" {
+    let bad = Layout { slots: [
+        Slot { key: "item:/h/a", name: "a", place: 7 },
+        Slot { key: "item:/h/b", name: "b", place: 2 },
+        Slot { key: "item:/h/c", name: "c", place: 2 },
+    ] }
+    let s = settle([find(.LargeFile, "/h/a", 900, .None), find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/c", 700, .None)], bad)
+    let places: Set<u64> = Set.new()
+    for o in s.organs {
+        assert o.place < 7
+        assert places.insert(o.place)
+    }
+    assert got(s, "b").place == 2
+}
+
+test "with a remembered layout every organ is in its place all through a scan, whatever the order" {
+    let fs = varied()
+    fs.push(xcode("atlas", 2_000_000))
+    fs.push(xcode("harbor", 1_000_000))
+    fs.push(find(.NodeModules, "/h/dev/atlas/node_modules", 300_000, .None))
+    let memory = settle(fs, Layout.empty()).layout
+    for shift in [0u64, 5, 11] {
+        let seen: Vec<bloodlet.Finding> = []
+        for step in 0..fs.len() {
+            seen.push(fs[(step + shift) % fs.len()].clone())
+            let live = follow(seen, memory, Layout.empty())
+            let organs = assign(seen, live)
+            assert sum_of(organs) == shown_sum(seen)
+            for o in organs {
+                assert o.key == "smaller" || memory.place_of(o.key) == .Some(o.place)
+                assert !o.members.is_empty()
+            }
+        }
+        let done = settle(seen, memory)
+        assert same_layout(done.layout, memory)
+        let after = assign(seen, follow(seen, memory, Layout.empty()))
+        assert after.len() == done.organs.len()
+    }
+}
+
+test "organs only appear and grow during a first scan" {
+    let fs = varied()
+    let seen: Vec<bloodlet.Finding> = []
+    let live = Layout.empty()
+    let was: Vec<Slot> = []
+    for step in 0..fs.len() {
+        seen.push(fs[(step * 4) % fs.len()].clone())
+        live = follow(seen, Layout.empty(), live)
+        assert live.slots.len() >= was.len()
+        for i in 0..was.len() { assert live.slots[i].key == was[i].key && live.slots[i].place == was[i].place }
+        was = live.slots.clone()
+        let organs = assign(seen, live)
+        assert sum_of(organs) == shown_sum(seen)
+    }
+    assert live.slots.len() == 7
+    for s in live.slots { assert s.place < 7 }
+    let organs = assign(seen, live)
+    assert got_in(organs, "Smaller things").members.len() == 8
+}
+
+priv fn got_in(organs: [Organ], name: str) -> Organ {
+    for o in organs {
+        if o.name == name { return o.clone() }
+    }
+    Organ { key: "", name: "", place: 99, members: [], bytes: std.u64.MAX }
+}
+
+test "a first scan keeps a group in the place it had when it first showed" {
+    let a = find(.LargeFile, "/h/a", 10, .None)
+    let b = find(.LargeFile, "/h/b", 5000, .None)
+    let l1 = follow([a.clone()], Layout.empty(), Layout.empty())
+    let l2 = follow([b, a], Layout.empty(), l1)
+    assert l2.place_of("item:/h/a") == .Some(0)
+    assert l2.place_of("item:/h/b") == .Some(1)
+}
+
+test "during a scan a finding goes to the most specific name that the layout has" {
+    let layout = Layout { slots: [
+        Slot { key: "project:/h/dev/atlas", name: "atlas", place: 0 },
+        Slot { key: "tool:Xcode", name: "Xcode", place: 1 },
+        Slot { key: "item:/h/DD/Special", name: "Special", place: 2 },
+    ] }
+    let fs = [xcode("atlas", 10), xcode("harbor", 20), find(.DerivedData, "/h/DD/Special", 30, .Some("/h/dev/atlas")), find(.LargeFile, "/h/x", 40, .None)]
+    let organs = assign(fs, layout)
+    assert got_in(organs, "atlas").bytes == 10
+    assert got_in(organs, "Xcode").bytes == 20
+    assert got_in(organs, "Special").bytes == 30
+    assert got_in(organs, "Smaller things").bytes == 40
+}
+
+test "every kind has a naming" {
+    for kind in bloodlet.Kind.values() {
+        let n = naming(kind)
+        assert n is .Tool(_) || n is .Project || n is .Item
+    }
+}
