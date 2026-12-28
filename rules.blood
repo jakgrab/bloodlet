@@ -88,6 +88,8 @@ pub fn all() -> Vec<Rule> {
     rules.append_move(bloodlet.rules.mobile.rules())
     rules.append_move(bloodlet.rules.test_browsers.rules())
     rules.append_move(bloodlet.rules.toolchains.rules())
+    // Last: an `.Inside` claim blocks a later rule from claiming the whole folder, such as an abandoned agent worktree.
+    rules.append_move(bloodlet.rules.projects.rules())
     rules
 }
 

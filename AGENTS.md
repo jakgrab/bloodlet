@@ -2,7 +2,7 @@
 
 A native macOS disk cleaner written in Blood, with an edge for programmers. It should look stunning, slick, a bit gory and a bit unsettling.
 
-This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData and package caches. There is no window yet, and nothing can remove a file. The docs below are the plan.
+This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData, package caches and project folders such as `node_modules`. There is no window yet, and nothing can remove a file. The docs below are the plan.
 
 ## Work on an issue
 
@@ -24,6 +24,7 @@ The repository is public. Keep private notes, local paths and reference images o
 | Add a module or dependency | `.claude/docs/architecture.md` |
 | Add a rule | `rules/README.md` |
 | Set up VS Code or debug | `.claude/docs/vscode.md` |
+| Try removal code, or see "Operation not permitted" | `.claude/docs/sandbox.md` |
 
 `.claude/docs/` is private and ignored by Git, so a fresh clone or worktree doesn't have it. If you are the owner's agent and it is missing, ask for it. Otherwise use `README.md` for the goals and safety rules.
 

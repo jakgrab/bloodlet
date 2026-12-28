@@ -4,7 +4,7 @@ A disk cleaner for macOS that treats your Mac as a body. It's written in [Blood]
 
 ![Concept of the main screen: a beating heart shows the disk's used space, surrounded by organs for Docker, node_modules, DerivedData and other categories. Selected organs are filled with blood. A side panel lists Docker's contents.](assets/concept.jpg)
 
-> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. So far it can scan a folder in the terminal and find Xcode's DerivedData and package caches.
+> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. So far it can scan a folder in the terminal and find Xcode's DerivedData, package caches and project folders such as `node_modules` and `target`.
 
 ## The idea
 
