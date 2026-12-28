@@ -16,10 +16,18 @@ pub fn render(r: bloodlet.scan.Report) -> str {
     out.push("Total: ${bytes_text(r.total)}\n")
     if !r.skipped.is_empty() {
         out.push("\nNot scanned: ${r.skipped.len()}\n")
+        let paths: u64 = 0
         for s in r.skipped {
-            out.push("  ${escape(s.path)}: ${s.why.words()}\n")
+            match s {
+                .Path { path, why } => {
+                    paths += 1
+                    out.push("  ${escape(path)}: ${why.words()}\n")
+                },
+                .Tool { tool, why } => out.push("  $tool: ${why.words()}\n"),
+            }
         }
-        out.push("They are missing from the total, so the real size is larger.\n")
+        if paths > 0 { out.push("Paths that weren't scanned are missing from the total, so the real size is larger.\n") }
+        if paths < r.skipped.len() { out.push("What a tool didn't list is missing from the findings.\n") }
     }
     out
 }

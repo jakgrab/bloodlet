@@ -64,19 +64,25 @@ test "a partial scan says so everywhere it matters" {
     let r = report(
         [finding(.DerivedData, "/home/x/DD/App-abc", 16384, 2)],
         [
-            bloodlet.scan.Skipped { path: "/home/x/DD/App-abc/Build/a", why: .Denied },
-            bloodlet.scan.Skipped { path: "/home/x/b", why: .InCloud },
+            bloodlet.scan.Skipped.Path { path: "/home/x/DD/App-abc/Build/a", why: .Denied },
+            bloodlet.scan.Skipped.Path { path: "/home/x/b", why: .InCloud },
         ],
     )
     let out = render(r)
     assert out.contains("at least 16.4 KB (16384 bytes)  Xcode DerivedData  [Regrows]")
     assert out.contains("  At least this size: 2 things inside were not read. See Not scanned.\n")
     assert out.contains("Not scanned: 2\n  /home/x/DD/App-abc/Build/a: permission denied\n  /home/x/b: only in iCloud\n")
-    assert out.contains("They are missing from the total, so the real size is larger.\n")
+    assert out.contains("Paths that weren't scanned are missing from the total, so the real size is larger.\n")
+}
+
+test "a tool that gave no answer is named, and the total isn't called too small" {
+    let out = render(report([], [bloodlet.scan.Skipped.Tool { tool: "docker", why: .Missing }, bloodlet.scan.Skipped.Tool { tool: "simctl", why: .TimedOut }]))
+    assert out.contains("Not scanned: 2\n  docker: not installed\n  simctl: didn't answer in time\nWhat a tool didn't list is missing from the findings.\n")
+    assert !out.contains("missing from the total")
 }
 
 test "one unread thing is not called things" {
-    let out = render(report([finding(.DerivedData, "/p", 1, 1)], [bloodlet.scan.Skipped { path: "/p/a", why: .Denied }]))
+    let out = render(report([finding(.DerivedData, "/p", 1, 1)], [bloodlet.scan.Skipped.Path { path: "/p/a", why: .Denied }]))
     assert out.contains("1 thing inside were not read")
 }
 
@@ -96,7 +102,7 @@ test "a name can't send terminal codes" {
     let name = "/home/x/\u{1b}]0;owned\u{7}\u{9b}31m"
     let f = finding(.DerivedData, name, 1, 0)
     let hostile = bloodlet.Finding { reason: "saw $name", project: .Some(name.clone()), ..f }
-    let out = render(bloodlet.scan.Report { root: name.clone(), total: 1, findings: [hostile], skipped: [bloodlet.scan.Skipped { path: name.clone(), why: .Denied }] })
+    let out = render(bloodlet.scan.Report { root: name.clone(), total: 1, findings: [hostile], skipped: [bloodlet.scan.Skipped.Path { path: name.clone(), why: .Denied }] })
     for c in out.chars() {
         assert c != 0x1b && c != 0x07 && c != 0x9b
     }

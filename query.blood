@@ -1,0 +1,96 @@
+/// The only commands Bloodlet runs while scanning.
+///
+/// A rule can't build a command. It names a `Query`, and `Query.fixed` holds the program and its
+/// arguments, so every command a scan can run is on this page. Each one must only read.
+namespace bloodlet
+
+/// Something only a tool can answer.
+@derive(std.Eq, std.Hash, std.Show, std.Variants, Copy)
+pub enum Query {
+    /// Every simulator, as JSON: `devices` maps a runtime to its simulators.
+    SimulatorDevices
+}
+
+/// One command, word for word. No shell ever sees it.
+pub struct Fixed {
+    /// What the report calls the tool.
+    pub tool: str
+    /// An absolute path, so `PATH` can't put another program in its place.
+    pub program: str
+    pub args: Vec<str>
+}
+
+pub fn Query.fixed(q: Query) -> Fixed {
+    match q {
+        .SimulatorDevices => Fixed { tool: "simctl", program: "/usr/bin/xcrun", args: ["simctl", "list", "-j", "devices"] },
+    }
+}
+
+/// Why a command gave no answer.
+@derive(std.Eq, std.Show, Copy)
+pub enum Unrun {
+    Missing
+    TimedOut
+    /// It exited with something other than zero.
+    Exited { code: u8 }
+    /// A signal ended it.
+    Killed
+    /// It wrote more than `MAX_OUTPUT` bytes.
+    TooLong
+    NotText
+    /// macOS wouldn't start it.
+    NotStarted
+}
+
+pub fn Unrun.words(why: Unrun) -> str {
+    match why {
+        .Missing => "not installed",
+        .TimedOut => "didn't answer in time",
+        .Exited { code } => "failed with exit status $code",
+        .Killed => "was stopped before it finished",
+        .TooLong => "answered with too much text",
+        .NotText => "answered with something that isn't text",
+        .NotStarted => "couldn't be started",
+    }
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct RunError { pub why: Unrun }
+
+pub shareable service Commands {
+    /// What the command prints, if it exits with zero.
+    fn ask(q: Query) -> str fails { RunError }
+}
+
+/// Docker and simctl can start a service of their own first, which takes seconds.
+priv const TIMEOUT_NS: u64 = 60_000_000_000
+priv const MAX_OUTPUT: u64 = 16_777_216
+
+/// Runs the real tools.
+pub layer Commands.Live: Commands needs { std.sys.Process } {
+    fn ask(q: Query) -> str fails { RunError } { run_fixed(q.fixed(), TIMEOUT_NS, MAX_OUTPUT)? }
+}
+
+/// Runs in `/`, so a settings file in the current folder can't change the answer.
+priv fn run_fixed(fixed: Fixed, timeout_ns: u64, max_output: u64) -> str needs { std.sys.Process } fails { RunError } {
+    let command = std.sys.command(fixed.program)
+    for a in fixed.args { std.sys.arg(mut command, a) }
+    std.sys.in_dir(mut command, "/")
+    std.sys.timeout(mut command, timeout_ns)
+    let out = try { std.sys.run_bytes(command, max_output)? } catch {
+        std.sys.IoError { kind, .. } => fail RunError { why: match kind {
+            .NotFound => .Missing,
+            .TimedOut => .TimedOut,
+            _ => .NotStarted,
+        } },
+    }
+    if out.timed_out { fail RunError { why: .TimedOut } }
+    if out.truncated { fail RunError { why: .TooLong } }
+    match out.status {
+        .Code { code } => if code != 0 { fail RunError { why: .Exited { code } } },
+        _ => fail RunError { why: .Killed },
+    }
+    try { std.text.from_utf8_slice(out.stdout)? } catch {
+        std.Malformed { .. } => fail RunError { why: .NotText },
+    }
+}

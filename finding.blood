@@ -2,6 +2,7 @@
 namespace bloodlet
 
 /// Where a finding lives.
+@derive(std.Eq)
 pub enum Place {
     /// A file or folder. `id` is what stood there when it was scanned, so it can be checked again.
     Path { path: str, id: std.sys.FileId }

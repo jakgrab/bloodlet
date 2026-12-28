@@ -79,9 +79,18 @@ pub shareable service Disk {
     /// The text of the small file `name` in the folder at `dir`, up to `MAX_TEXT` bytes. Never
     /// follows a symlink and never downloads from iCloud.
     fn read_text(dir: str, name: str) -> str fails { ReadError }
+    /// The digest of everything in the file `name` in the folder at `dir`, however large it is.
+    /// Never follows a symlink and never downloads from iCloud. It reads the whole file, so compare
+    /// lengths first.
+    fn digest(dir: str, name: str) -> Digest fails { ReadError }
 }
 
+/// The BLAKE3 hash of a file's content. Two files with the same digest hold the same bytes.
+@derive(std.Eq, std.Hash, std.Show, Copy)
+pub struct Digest { pub bytes: [u8; 32] }
+
 pub const MAX_TEXT: u64 = 65_536
+priv const DIGEST_CHUNK: u64 = 1_048_576
 priv const BULK_CHUNK: u64 = 65_536
 /// `SF_DATALESS` in `<sys/stat.h>`.
 priv const SF_DATALESS: u32 = 0x4000_0000
@@ -234,14 +243,9 @@ pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
 
     fn read_text(dir: str, name: str) -> str fails { ReadError } {
         try {
-            let parent = std.os.DirFd.open_path_bytes(dir, false)?
-            defer std.os.DirFd.close_quiet(move parent)
-            let found = entry_of(name, parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
-            if found.in_cloud { fail ReadError { why: .InCloud } }
-            if !found.is_file() { fail ReadError { why: if found.kind is .Symlink { .Symlink } else { .Failed { errno: std.os.EINVAL } } } }
-            if found.len > MAX_TEXT { fail ReadError { why: .TooLarge } }
-            let fd = parent.open_at_bytes(name, std.os.O_RDONLY | O_NOFOLLOW | std.os.O_NONBLOCK, 0)?
+            let (fd, found) = open_file(dir, name)?
             defer std.os.close_quiet(move fd)
+            if found.len > MAX_TEXT { fail ReadError { why: .TooLarge } }
             let text = std.bytes.Bytes.new()
             while text.read_from_fd(fd, MAX_TEXT)? > 0 {
                 if text.len() > MAX_TEXT { fail ReadError { why: .TooLarge } }
@@ -253,4 +257,41 @@ pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
             ReadError { why } => fail ReadError { why },
         }
     }
+
+    fn digest(dir: str, name: str) -> Digest fails { ReadError } {
+        try {
+            let (fd, found) = open_file(dir, name)?
+            defer std.os.close_quiet(move fd)
+            let hash = std.hash.Blake3.new()
+            let chunk = std.bytes.Bytes.new()
+            let len: u64 = 0
+            while chunk.read_from_fd(fd, DIGEST_CHUNK)? > 0 {
+                len += chunk.len()
+                // A file that grows as fast as it is read would never end.
+                if len > found.len { break }
+                hash.update(chunk.view_of())
+                chunk.clear()
+            }
+            let after = entry_of(name, fd.fstat()?)
+            if len != found.len || after.len != found.len || after.modified != found.modified { fail ReadError { why: .Changed } }
+            Digest { bytes: hash.finish() }
+        } catch {
+            std.os.Errno { code } => fail ReadError { why: unread_of(code) },
+            ReadError { why } => fail ReadError { why },
+        }
+    }
+}
+
+/// Opens the plain file `name` in the folder at `dir` and describes what was opened.
+priv fn open_file(dir: str, name: str) -> (std.os.Fd, Entry) needs { std.os.Libc } fails { std.os.Errno, ReadError } {
+    let parent = std.os.DirFd.open_path_bytes(dir, false)?
+    defer std.os.DirFd.close_quiet(move parent)
+    let seen = entry_of(name, parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
+    if seen.in_cloud { fail ReadError { why: .InCloud } }
+    if !seen.is_file() { fail ReadError { why: if seen.kind is .Symlink { .Symlink } else { .Failed { errno: std.os.EINVAL } } } }
+    let fd = parent.open_at_bytes(name, std.os.O_RDONLY | O_NOFOLLOW | std.os.O_NONBLOCK, 0)?
+    errdefer std.os.close_quiet(move fd)
+    let opened = entry_of(name, fd.fstat()?)
+    if opened.id != seen.id { fail ReadError { why: .Changed } }
+    (fd, opened)
 }

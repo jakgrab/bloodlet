@@ -1,37 +1,64 @@
 /// The read-only scan: walks a folder, adds up the disk space it uses and asks the rules what is in it.
 namespace bloodlet.scan
 
-/// Something that was not read, so its size is missing from the total.
-pub struct Skipped {
-    pub path: str
-    pub why: bloodlet.Unread
+/// Something that gave no answer, so what it holds is missing from the report.
+@derive(std.Eq, std.Show)
+pub enum Skipped {
+    /// Its size is missing from the total.
+    Path { path: str, why: bloodlet.Unread }
+    /// A tool has no path. What it would have listed is missing from the findings.
+    Tool { tool: str, why: bloodlet.Unrun }
 }
 
 pub struct Report {
     pub root: str
     /// Allocated bytes of the root and everything under it that was read, as `du -x` counts them.
     pub total: u64
-    /// Largest first. They never overlap, so their sizes add up to at most `total`.
+    /// Largest first. Those with a path never overlap, so their sizes add up to at most `total`.
+    /// The size of an `Owned` one comes from its owner.
     pub findings: Vec<bloodlet.Finding>
     pub skipped: Vec<Skipped>
 }
 
 /// Scans the folder `root`, an absolute path with no symlinks in it. `home` is the user's home
 /// folder in the same form.
-pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
+pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
     scan_with(root, home, bloodlet.rules.all())?
 }
 
+/// A rule that still has questions after this many rounds is passed over.
+priv const MAX_ROUNDS: u64 = 32
+
 priv struct Job {
     path: str
-    id: std.sys.FileId
-    /// The folder's own blocks, for a finding that claims it.
-    own: u64
-    /// The finding this folder is already part of.
-    owner: Option<u64>
+    /// The folder itself. Its own blocks are already counted.
+    entry: bloodlet.Entry
+    /// The innermost spot this folder is or is in.
+    spot: Option<u64>
+    /// It is, or is inside, something a rule claimed.
+    claimed: bool
+}
+
+/// A file or folder measured on its own, because a rule claimed it or asked to keep it.
+priv struct Spot {
+    path: str
+    entry: bloodlet.Entry
+    /// The next spot outward. It always comes earlier in `Walk.spots`.
+    parent: Option<u64>
+    /// During the walk, only what isn't in an inner spot. `add_up` turns it into the whole size.
+    allocated: u64
+    unread: u64
+    claimed: bool
+}
+
+priv struct Held {
+    /// `.None` for something that isn't on the walked disk.
+    spot: Option<u64>
+    finding: bloodlet.Finding
 }
 
 priv struct Walk {
+    root: str
     dev: u64
     home: str
     /// When the scan began.
@@ -39,43 +66,52 @@ priv struct Walk {
     /// Inodes of files with more than one link that were already counted.
     seen: Set<u64>
     total: u64
-    findings: Vec<bloodlet.Finding>
+    spots: Vec<Spot>
+    held: Vec<Held>
+    /// For each rule, the spots it asked to keep.
+    kept: Vec<Vec<u64>>
+    /// Every command that was asked for, so none runs twice.
+    ran: Map<bloodlet.Query, bloodlet.rules.Reply<str, bloodlet.Unrun>>
     skipped: Vec<Skipped>
     jobs: Vec<Job>
 }
 
-/// What the rules claimed in one folder.
-priv struct Claimed {
-    whole: Option<u64>
-    inside: Vec<Inside>
+/// The folder being visited: the spots in it so far.
+priv struct Here {
+    spot: Option<u64>
+    claimed: bool
+    /// By name, for things directly inside.
+    inside: Map<str, u64>
 }
 
-priv struct Inside {
-    name: str
-    finding: u64
-}
-
-priv fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
+/// `scan` with the rules a test gives it.
+pub fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
     let start = bloodlet.Disk.look(root)?
     if start.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
     if !start.is_dir() { fail bloodlet.ReadError { why: .NotAFolder } }
+    start.name = std.path.file_name(root) ?? ""
     let w = Walk {
-        dev: start.id.dev, home: home.clone(), now: std.sys.Clock.wall(), seen: Set.new(), total: start.allocated,
-        findings: [], skipped: [], jobs: [],
+        root: root.clone(), dev: start.id.dev, home: home.clone(), now: std.sys.Clock.wall(), seen: Set.new(), total: start.allocated,
+        spots: [], held: [], kept: [], ran: Map.new(), skipped: [], jobs: [],
     }
+    for _ in rules { w.kept.push([]) }
     let first = bloodlet.Disk.list(root, start.id)?
-    visit(mut w, rules, Job { path: root.clone(), id: start.id, own: start.allocated, owner: .None }, move first)
+    visit(mut w, rules, Job { path: root.clone(), entry: start, spot: .None, claimed: false }, move first)
     while (try w.jobs.pop()).ok() is .Some(job) {
-        match try bloodlet.Disk.list(job.path, job.id) {
+        match try bloodlet.Disk.list(job.path, job.entry.id) {
             .Ok(listing) => visit(mut w, rules, move job, move listing),
-            .Err(e) => skip(mut w, move job.path, e.why, job.owner),
+            .Err(e) => skip(mut w, move job.path, e.why, job.spot),
         }
     }
-    w.findings.sort_by { a, b => match std.Ord.cmp(b.allocated, a.allocated) {
+    add_up(mut w)
+    judge_whole(mut w, rules)
+    let findings: Vec<bloodlet.Finding> = []
+    for h in w.held { findings.push(h.finding.clone()) }
+    findings.sort_by { a, b => match std.Ord.cmp(b.allocated, a.allocated) {
         .Equal => std.Ord.cmp(path_of(a), path_of(b)),
         order => order,
     } }
-    Report { root: root.clone(), total: w.total, findings: w.findings, skipped: w.skipped }
+    Report { root: root.clone(), total: w.total, findings, skipped: w.skipped }
 }
 
 priv fn path_of(f: bloodlet.Finding) -> str {
@@ -85,118 +121,329 @@ priv fn path_of(f: bloodlet.Finding) -> str {
     }
 }
 
-priv fn skip(mut w: Walk, move path: str, why: bloodlet.Unread, owner: Option<u64>) {
-    w.skipped.push(Skipped { path, why })
-    if owner is .Some(i) { w.findings[i].unread += 1 }
+priv fn skip(mut w: Walk, move path: str, why: bloodlet.Unread, spot: Option<u64>) {
+    w.skipped.push(.Path { path, why })
+    if spot is .Some(i) { w.spots[i].unread += 1 }
 }
 
 /// Counts what is directly in one folder and queues its subfolders.
-priv fn visit(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, move job: Job, move listing: bloodlet.Listing) needs { bloodlet.Disk } {
-    let id = job.id
-    let own = job.own
-    let owner = job.owner
-    let folder = bloodlet.rules.Folder { path: job.path, home: w.home.clone(), entries: listing.entries, now: w.now }
-    let claimed = if owner is .None { judge(mut w, rules, folder, id, own) } else { Claimed { whole: .None, inside: [] } }
-    let folder_owner: Option<u64> = if claimed.whole is .Some(i) { .Some(i) } else { owner }
+priv fn visit(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, move job: Job, move listing: bloodlet.Listing) needs { bloodlet.Disk, bloodlet.Commands } {
+    let folder = bloodlet.rules.Folder { path: job.path.clone(), home: w.home.clone(), entries: listing.entries, now: w.now }
+    let here = Here { spot: job.spot, claimed: job.claimed, inside: Map.new() }
+    let wanted = collect(mut w, rules, folder, job, mut here)
+    if !job.claimed { judge(mut w, rules, folder, job, mut here) }
+    keep_inside(mut w, folder, wanted, mut here)
 
     for gap in listing.gaps {
-        skip(mut w, std.path.join(folder.path, gap.name), gap.why, folder_owner)
+        skip(mut w, std.path.join(folder.path, gap.name), gap.why, here.spot)
     }
     for e in folder.entries {
-        let entry_owner: Option<u64> = match inside_owner(claimed, e.name) {
-            .Some(i) => .Some(i),
-            .None => folder_owner,
-        }
+        let own_spot = here.inside.lookup(e.name)
+        let spot: Option<u64> = if own_spot is .Some(_) { own_spot } else { here.spot }
         if e.is_dir() && (e.mount || e.id.dev != w.dev) {
-            skip(mut w, std.path.join(folder.path, e.name), .OtherVolume, entry_owner)
+            skip(mut w, std.path.join(folder.path, e.name), .OtherVolume, spot)
             continue
         }
         let bytes = if e.is_dir() || e.links <= 1 || w.seen.insert(e.id.low) { e.allocated } else { 0 }
         w.total += bytes
-        if entry_owner is .Some(i) { w.findings[i].allocated += bytes }
+        if spot is .Some(i) { w.spots[i].allocated += bytes }
         if !e.is_dir() { continue }
         let path = std.path.join(folder.path, e.name)
         if e.in_cloud {
-            skip(mut w, path, .InCloud, entry_owner)
+            skip(mut w, path, .InCloud, spot)
         } else {
-            w.jobs.push(Job { path, id: std.sys.FileId { dev: w.dev, low: e.id.low }, own: e.allocated, owner: entry_owner })
+            let claimed = here.claimed || (match own_spot { .Some(i) => w.spots[i].claimed, .None => false })
+            w.jobs.push(Job { path, entry: e.clone(), spot, claimed })
         }
     }
 }
 
-priv fn inside_owner(c: Claimed, name: str) -> Option<u64> {
-    for i in c.inside {
-        if i.name == name { return .Some(i.finding) }
-    }
-    .None
+/// One thing in the folder that a rule asked to keep.
+priv struct Wanted {
+    rule: u64
+    name: str
 }
 
-/// Shows the folder to every rule in order and records what they claim.
-priv fn judge(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rules.Folder, id: std.sys.FileId, own: u64) -> Claimed needs { bloodlet.Disk } {
-    let out = Claimed { whole: .None, inside: [] }
+/// Asks every whole-scan rule what to keep. The folder itself is kept here, so its spot comes before
+/// those inside it. The rest is answered, because a folder rule may claim the folder first.
+priv fn collect(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rules.Folder, job: Job, mut here: Here) -> Vec<Wanted> {
+    let wanted: Vec<Wanted> = []
+    let at: u64 = 0
     for rule in rules {
-        for claim in move ask(rule, folder) {
-            accept(mut w, folder, claim, id, own, mut out)
+        if rule is .Whole { collect, .. } {
+            for target in collect(folder) {
+                match target {
+                    .Folder => {
+                        let i = folder_spot(mut w, folder, job, mut here)
+                        w.kept[at].push(i)
+                    },
+                    .Inside(name) => wanted.push(Wanted { rule: at, name: name.clone() }),
+                }
+            }
         }
-        if out.whole is .Some(_) { break }
+        at += 1
     }
+    wanted
+}
+
+priv fn keep_inside(mut w: Walk, folder: bloodlet.rules.Folder, wanted: Vec<Wanted>, mut here: Here) {
+    if wanted.is_empty() { return }
+    let by_name: Map<str, u64> = Map.new()
+    let at: u64 = 0
+    for e in folder.entries {
+        by_name.insert(e.name.clone(), at)
+        at += 1
+    }
+    for want in wanted {
+        let .Some(index) = by_name.lookup(want.name) else { continue }
+        let .Some(i) = inside_spot(mut w, folder, folder.entries[index], mut here) else { continue }
+        w.kept[want.rule].push(i)
+    }
+}
+
+/// The spot of the folder being visited. Its own blocks were counted when its parent was visited, so
+/// they move here from the spot around it.
+priv fn folder_spot(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, mut here: Here) -> u64 {
+    if here.spot is .Some(i) {
+        if w.spots[i].path == folder.path { return i }
+        w.spots[i].allocated -= job.entry.allocated
+    }
+    let i = w.spots.len()
+    w.spots.push(Spot { path: folder.path.clone(), entry: job.entry.clone(), parent: here.spot, allocated: job.entry.allocated, unread: 0, claimed: false })
+    here.spot = .Some(i)
+    i
+}
+
+/// The spot of something directly in the folder being visited. `visit` hasn't counted it yet.
+priv fn inside_spot(mut w: Walk, folder: bloodlet.rules.Folder, e: bloodlet.Entry, mut here: Here) -> Option<u64> {
+    if here.inside.lookup(e.name) is .Some(i) { return .Some(i) }
+    if !(e.is_file() || e.is_dir()) { return .None }
+    let i = w.spots.len()
+    w.spots.push(Spot { path: std.path.join(folder.path, e.name), entry: e.clone(), parent: here.spot, allocated: 0, unread: 0, claimed: false })
+    here.inside.insert(e.name.clone(), i)
+    .Some(i)
+}
+
+/// Shows the folder to every folder rule in order and records what they claim.
+priv fn judge(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rules.Folder, job: Job, mut here: Here) needs { bloodlet.Disk, bloodlet.Commands } {
+    let answers = bloodlet.rules.Answers.new()
+    for rule in rules {
+        if rule is .Folder { judge, .. } {
+            let claims = settle(mut w, mut answers, { a => judge(folder, a).clone() })
+            for claim in claims { accept(mut w, folder, job, claim, mut here) }
+            if here.claimed { return }
+        }
+    }
+}
+
+/// Asks one rule until it has no more questions, and returns what it claims.
+priv fn settle<T>(mut w: Walk, mut answers: bloodlet.rules.Answers, judge: bloodlet.rules.Answers -> bloodlet.rules.Verdict<T>) -> Vec<bloodlet.rules.Claim<T>> needs { bloodlet.Disk, bloodlet.Commands } {
+    for _ in 0..MAX_ROUNDS {
+        match move judge(answers) {
+            .Pass => return [],
+            .Found(claims) => return claims,
+            .Ask(questions) => if !answer(mut w, questions, mut answers) { return [] },
+        }
+    }
+    []
+}
+
+priv fn accept(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, claim: bloodlet.rules.Claim<bloodlet.rules.Target>, mut here: Here) {
+    if here.claimed { return }
+    match claim.target {
+        .Folder => {
+            if !here.inside.is_empty() || is_refused(w, folder.path, claim.kind) { return }
+            let i = folder_spot(mut w, folder, job, mut here)
+            here.claimed = true
+            hold(mut w, i, claim)
+        },
+        .Inside(name) => {
+            if here.inside.contains(name) { return }
+            let .Some(at) = folder.entries.find_index { e => e.name == name } else { return }
+            if is_refused(w, folder.at(name), claim.kind) { return }
+            let .Some(i) = inside_spot(mut w, folder, folder.entries[at], mut here) else { return }
+            hold(mut w, i, claim)
+        },
+    }
+}
+
+/// Whether `rules.is_protected` keeps this path from being found as this kind.
+priv fn is_refused(w: Walk, path: str, kind: bloodlet.Kind) -> bool {
+    bloodlet.rules.is_protected(path, w.home) && kind.facts().action is .Some(_)
+}
+
+/// Records a finding on a spot. Before `add_up`, its size isn't known yet.
+priv fn hold<T>(mut w: Walk, i: u64, claim: bloodlet.rules.Claim<T>) {
+    w.spots[i].claimed = true
+    let place = bloodlet.Place.Path { path: w.spots[i].path.clone(), id: w.spots[i].entry.id }
+    let finding = finding_of(claim, move place, w.spots[i].allocated, w.spots[i].unread)
+    w.held.push(Held { spot: .Some(i), finding })
+}
+
+priv fn finding_of<T>(claim: bloodlet.rules.Claim<T>, move place: bloodlet.Place, allocated: u64, unread: u64) -> bloodlet.Finding {
+    bloodlet.Finding {
+        kind: claim.kind,
+        class: if claim.unsure { .Review } else { claim.kind.facts().class },
+        place, allocated, unread,
+        reason: claim.reason.clone(),
+        last_used: claim.last_used,
+        project: claim.project.clone(),
+    }
+}
+
+/// Adds every spot to the one around it, once the walk has ended.
+priv fn add_up(mut w: Walk) {
+    let i = w.spots.len()
+    while i > 0 {
+        i -= 1
+        if w.spots[i].parent is .Some(p) {
+            let allocated = w.spots[i].allocated
+            let unread = w.spots[i].unread
+            w.spots[p].allocated += allocated
+            w.spots[p].unread += unread
+        }
+    }
+    for h in mut w.held {
+        if h.spot is .Some(i) {
+            h.finding.allocated = w.spots[i].allocated
+            h.finding.unread = w.spots[i].unread
+        }
+    }
+}
+
+/// Shows the whole scan to every whole-scan rule in order and records what they claim.
+priv fn judge_whole(mut w: Walk, rules: Vec<bloodlet.rules.Rule>) needs { bloodlet.Disk, bloodlet.Commands } {
+    let answers = bloodlet.rules.Answers.new()
+    let at: u64 = 0
+    for rule in rules {
+        if rule is .Whole { judge, .. } {
+            let seen = seen_by(w, at)
+            let by_path: Map<str, u64> = Map.new()
+            for i in w.kept[at] { by_path.insert(w.spots[i].path.clone(), i) }
+            let claims = settle(mut w, mut answers, { a => judge(seen, a).clone() })
+            for claim in claims { accept_whole(mut w, by_path, claim) }
+        }
+        at += 1
+    }
+}
+
+priv fn seen_by(w: Walk, rule: u64) -> bloodlet.rules.Seen {
+    let items: Vec<bloodlet.rules.Item> = []
+    let listed: Set<u64> = Set.new()
+    for i in w.kept[rule] {
+        if !listed.insert(i) { continue }
+        let spot = w.spots[i]
+        items.push(bloodlet.rules.Item {
+            path: spot.path.clone(), entry: spot.entry.clone(),
+            allocated: spot.allocated, unread: spot.unread, claimed: is_claimed(w, i),
+        })
+    }
+    let findings: Vec<bloodlet.Finding> = []
+    for h in w.held { findings.push(h.finding.clone()) }
+    bloodlet.rules.Seen { root: w.root.clone(), home: w.home.clone(), now: w.now, items, findings }
+}
+
+priv fn is_claimed(w: Walk, spot: u64) -> bool {
+    let at: Option<u64> = .Some(spot)
+    while at is .Some(i) {
+        if w.spots[i].claimed { return true }
+        at = w.spots[i].parent
+    }
+    false
+}
+
+priv fn is_within(w: Walk, spot: Option<u64>, outer: u64) -> bool {
+    let at = spot
+    while at is .Some(i) {
+        if i == outer { return true }
+        at = w.spots[i].parent
+    }
+    false
+}
+
+priv fn accept_whole(mut w: Walk, kept: Map<str, u64>, claim: bloodlet.rules.Claim<bloodlet.rules.Subject>) {
+    match claim.target {
+        .Kept(path) => {
+            let .Some(i) = kept.lookup(path) else { return }
+            if is_claimed(w, i) || is_refused(w, path, claim.kind) { return }
+            // A larger claim replaces what is inside it, as it does during the walk, where nothing
+            // inside is judged. One that only reports must not hide what can be removed.
+            if w.spots[i].entry.is_dir() && w.held.any({ h => is_within(w, h.spot, i) }) {
+                if claim.kind.facts().action is .None { return }
+                let outside: Vec<Held> = []
+                for h in w.held {
+                    if !is_within(w, h.spot, i) { outside.push(h.clone()) }
+                }
+                w.held = outside
+            }
+            hold(mut w, i, claim)
+        },
+        .Owned { owner, name, allocated } => {
+            let place = bloodlet.Place.Owned { owner, name: name.clone() }
+            let known = w.held.any { h => h.finding.kind == claim.kind && h.finding.place == place }
+            if !known { w.held.push(Held { spot: .None, finding: finding_of(claim, move place, allocated, 0) }) }
+        },
+    }
+}
+
+/// Answers what `answers` doesn't hold yet. False when that is nothing, so asking again is useless.
+priv fn answer(mut w: Walk, questions: Vec<bloodlet.rules.Question>, mut answers: bloodlet.rules.Answers) -> bool needs { bloodlet.Disk, bloodlet.Commands } {
+    let any = false
+    for q in questions {
+        if answers.has(q) { continue }
+        any = true
+        match q {
+            .Look(path) => answers.looks.insert(path.clone(), reply(try reach(path, w.dev))),
+            .Text(path) => answers.texts.insert(path.clone(), reply(try text_at(path, w.dev))),
+            .Digest(path) => answers.digests.insert(path.clone(), reply(try digest_at(path, w.dev))),
+            .Run(query) => answers.runs.insert(query, run(mut w, query)),
+        }
+    }
+    any
+}
+
+priv fn reply<T>(move result: Result<T, bloodlet.ReadError>) -> bloodlet.rules.Reply<T, bloodlet.Unread> {
+    match move result {
+        .Ok(value) => .Known(value),
+        .Err(e) => .Unknown(e.why),
+    }
+}
+
+/// Runs the command, unless this scan already did. One that gives no answer is reported once.
+priv fn run(mut w: Walk, query: bloodlet.Query) -> bloodlet.rules.Reply<str, bloodlet.Unrun> needs { bloodlet.Commands } {
+    if w.ran.lookup(query) is .Some(known) { return known }
+    let out: bloodlet.rules.Reply<str, bloodlet.Unrun> = match try bloodlet.Commands.ask(query) {
+        .Ok(text) => .Known(text),
+        .Err(e) => {
+            w.skipped.push(.Tool { tool: query.fixed().tool, why: e.why })
+            .Unknown(e.why)
+        },
+    }
+    w.ran.insert(query, out.clone())
     out
 }
 
-/// What one rule claims. A rule may ask to read one file, once.
-priv fn ask(rule: bloodlet.rules.Rule, folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Claim> needs { bloodlet.Disk } {
-    let judge = rule.judge
-    let first = judge(folder, .NotRead)
-    if first is .Read(name) {
-        let proof = read_proof(folder, name.clone())
-        return found(judge(folder, proof))
+/// Describes what is at `path`, which may be outside the scanned folder. It refuses a path that
+/// goes through a symlink or a folder that is only in iCloud, or that ends on another volume.
+priv fn reach(path: str, dev: u64) -> bloodlet.Entry needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    if !path.starts_with("/") { fail bloodlet.ReadError { why: .Failed { errno: std.os.EINVAL } } }
+    for i in 1..path.len() {
+        if path.byte(i) != '/' { continue }
+        let above = bloodlet.Disk.look(path[..i].clone())?
+        if above.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
+        if above.in_cloud { fail bloodlet.ReadError { why: .InCloud } }
     }
-    found(first)
+    let found = bloodlet.Disk.look(path)?
+    if found.id.dev != dev { fail bloodlet.ReadError { why: .OtherVolume } }
+    found
 }
 
-priv fn found(verdict: bloodlet.rules.Verdict) -> Vec<bloodlet.rules.Claim> {
-    match verdict {
-        .Found(claims) => claims.clone(),
-        _ => [],
-    }
+priv fn text_at(path: str, dev: u64) -> str needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    reach(path, dev)?
+    bloodlet.Disk.read_text(std.path.parent(path) ?? "/", std.path.file_name(path) ?? "")?
 }
 
-priv fn read_proof(folder: bloodlet.rules.Folder, name: str) -> bloodlet.rules.Proof needs { bloodlet.Disk } {
-    if !folder.has_file(name) { return .Unreadable }
-    try { .Text(bloodlet.Disk.read_text(folder.path, name)?) } catch {
-        bloodlet.ReadError { .. } => .Unreadable,
-    }
-}
-
-priv fn accept(mut w: Walk, folder: bloodlet.rules.Folder, move claim: bloodlet.rules.Claim, id: std.sys.FileId, own: u64, mut out: Claimed) {
-    if out.whole is .Some(_) { return }
-    let kind = claim.kind
-    let (path, target_id, bytes, name) = match claim.target {
-        .Folder => {
-            if !out.inside.is_empty() { return }
-            (folder.path.clone(), id, own, "")
-        },
-        .Inside(name) => {
-            if inside_owner(out, name) is .Some(_) { return }
-            let .Some(at) = folder.entries.find_index { e => e.name == name } else { return }
-            let e = folder.entries[at]
-            if !(e.is_file() || e.is_dir()) { return }
-            (std.path.join(folder.path, name), e.id, 0u64, name.clone())
-        },
-    }
-    if bloodlet.rules.is_protected(path, w.home) && kind.facts().action is .Some(_) { return }
-    let class = if claim.unsure { bloodlet.Class.Review } else { kind.facts().class }
-    let index = w.findings.len()
-    w.findings.push(bloodlet.Finding {
-        kind, class,
-        place: .Path { path, id: target_id },
-        allocated: bytes,
-        reason: claim.reason,
-        last_used: claim.last_used,
-        project: claim.project,
-    })
-    match claim.target {
-        .Folder => out.whole = .Some(index),
-        .Inside(_) => out.inside.push(Inside { name, finding: index }),
-    }
+priv fn digest_at(path: str, dev: u64) -> bloodlet.Digest needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    reach(path, dev)?
+    bloodlet.Disk.digest(std.path.parent(path) ?? "/", std.path.file_name(path) ?? "")?
 }

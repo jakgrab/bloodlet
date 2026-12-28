@@ -1,0 +1,18 @@
+/// `Commands` answered by the test, so no test needs the real tools.
+namespace bloodlet
+
+/// Answers from `answers`. A command that isn't in it is not installed.
+pub layer Commands.Fake(move answers: Map<Query, Result<str, Unrun>>): Commands {
+    fn ask(q: Query) -> str fails { RunError } {
+        match answers.lookup(q) {
+            .Some(.Ok(text)) => text.clone(),
+            .Some(.Err(why)) => fail RunError { why },
+            .None => fail RunError { why: .Missing },
+        }
+    }
+}
+
+/// A Mac without any of the tools.
+pub layer Commands.NoTools: Commands {
+    fn ask(_q: Query) -> str fails { RunError } { fail RunError { why: .Missing } }
+}

@@ -1,0 +1,243 @@
+/// One small rule for each thing a rule can ask for, to copy when you write a real one.
+///
+/// They are here, in a test file, so the compiler checks them but the app never runs them. Real
+/// scans need more care than these. `rules/README.md` says which one to start from.
+namespace bloodlet.rules.example
+
+priv const HOME: str = "/Users/x"
+
+priv fn put(path: str, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, Vec.filled(len, 0u8))?
+}
+
+priv fn write(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, body)?
+}
+
+/// Each finding as `path, allocated bytes`, largest first.
+priv fn found(r: bloodlet.scan.Report) -> Vec<str> {
+    r.findings.map { f => match f.place {
+        .Path { path, .. } => "$path, ${f.allocated}",
+        .Owned { name, .. } => "$name, ${f.allocated}",
+    } }
+}
+
+// 1. A file deep inside a folder proves what the whole folder is.
+
+priv const INSTALLER_PROOF: str = "Contents/Resources/createinstallmedia"
+
+priv fn judge_installer(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if !folder.name().starts_with("Install macOS ") || !folder.name().ends_with(".app") { return .Pass }
+    let proof = folder.at(INSTALLER_PROOF)
+    match answers.look(proof) {
+        .NotAsked => .Ask([.Look(proof)]),
+        .Known(e) if e.is_file() => .Found([bloodlet.rules.Claim {
+            kind: .MacosInstaller, target: .Folder, reason: "It holds $INSTALLER_PROOF, which only a macOS installer has",
+        }]),
+        _ => .Pass,
+    }
+}
+
+test "a file deep inside proves what the whole app is" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        put("/Applications/Install macOS Tahoe.app/$INSTALLER_PROOF", 4096)?
+        put("/Applications/Install macOS Tahoe.app/Contents/SharedSupport/big", 8192)?
+        put("/Applications/Install macOS Notes.app/Contents/Info.plist", 4096)?
+        let r = bloodlet.scan.scan_with("/Applications", HOME, [.Folder { name: "example.installer", judge: judge_installer }])?
+        assert found(r) == ["/Applications/Install macOS Tahoe.app, 12288"]
+    }
+}
+
+// 2. A tool says which folders matter, and the walk says how large they are.
+
+priv const DEVICES: str = "Library/Developer/CoreSimulator/Devices"
+
+priv fn collect_simulators(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
+    if folder.in_home() != .Some(DEVICES) { return [] }
+    let out: Vec<bloodlet.rules.Target> = []
+    for e in folder.entries {
+        if e.is_dir() { out.push(.Inside(e.name.clone())) }
+    }
+    out
+}
+
+/// Without a simulator on the disk it never runs `simctl`, so a Mac without Xcode isn't told that
+/// `simctl` is missing.
+priv fn judge_simulators(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    if seen.items.is_empty() { return .Pass }
+    match answers.run(.SimulatorDevices) {
+        .NotAsked => .Ask([.Run(.SimulatorDevices)]),
+        // The scanner reports the tool as not scanned.
+        .Unknown(_) => .Pass,
+        .Known(json) => {
+            let orphans = try { orphans_in(json)? } catch { std.json.Bad { .. } => return .Pass }
+            let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
+            for item in seen.items {
+                if orphans.contains(item.entry.name) {
+                    claims.push(bloodlet.rules.Claim {
+                        kind: .OrphanSimulator, target: .Kept(item.path.clone()), reason: "simctl says its runtime is not available",
+                    })
+                }
+            }
+            .Found(claims)
+        },
+    }
+}
+
+/// The ID of every simulator that `simctl` calls unavailable.
+priv fn orphans_in(json: str) -> Set<str> fails { std.json.Bad } {
+    let out: Set<str> = Set.new()
+    let runtimes = std.json.Cursor.new(json).field("devices")?
+    while runtimes.next_field()? is .Some(runtime) {
+        let devices = runtime.value
+        while devices.next_elem()? is .Some(device) {
+            if !device.bool_or("isAvailable", true)? { out.insert(device.field("udid")?.as_str()?) }
+        }
+    }
+    out
+}
+
+priv const SIMCTL: str = "{\"devices\": {\"iOS-17\": [{\"udid\": \"AAA\", \"isAvailable\": false}], \"iOS-27\": [{\"udid\": \"BBB\", \"isAvailable\": true}]}}"
+
+priv fn simulator_rules() -> Vec<bloodlet.rules.Rule> {
+    [.Whole { name: "example.simulators", collect: collect_simulators, judge: judge_simulators }]
+}
+
+test "a tool says which folders matter and the walk measures them" {
+    let answers: Map<bloodlet.Query, Result<str, bloodlet.Unrun>> = Map.new()
+    answers.insert(.SimulatorDevices, .Ok(SIMCTL))
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.Fake(move answers) } {
+        put("$HOME/$DEVICES/AAA/data/app", 8192)?
+        put("$HOME/$DEVICES/BBB/data/app", 4096)?
+        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        assert found(r) == ["$HOME/$DEVICES/AAA, 8192"]
+        assert r.skipped.is_empty()
+    }
+}
+
+test "a missing tool is reported, but only when there is something to ask it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        put("$HOME/other", 1)?
+        assert bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?.skipped.is_empty()
+        put("$HOME/$DEVICES/AAA/data/app", 8192)?
+        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        assert r.findings.is_empty()
+        assert r.skipped == [.Tool { tool: "simctl", why: .Missing }]
+    }
+}
+
+// 3. Many small files in many folders say what is in use.
+
+priv const NODE_VERSIONS: str = ".nvm/versions/node"
+
+/// Keeps every `.nvmrc` as well as every installed version.
+priv fn collect_node(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
+    let out: Vec<bloodlet.rules.Target> = []
+    if folder.has_file(".nvmrc") { out.push(.Inside(".nvmrc")) }
+    if folder.in_home() == .Some(NODE_VERSIONS) {
+        for e in folder.entries {
+            if e.is_dir() { out.push(.Inside(e.name.clone())) }
+        }
+    }
+    out
+}
+
+/// It asks for every `.nvmrc` in one go. Asking for them one by one would use up its rounds.
+priv fn judge_node(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    let questions: Vec<bloodlet.rules.Question> = []
+    let used: Set<str> = Set.new()
+    for item in seen.items {
+        if !item.entry.is_file() { continue }
+        match answers.text(item.path) {
+            .NotAsked => questions.push(.Text(item.path.clone())),
+            .Known(text) => used.insert(text.trim()),
+            // It may ask for any version, so nothing can be called unused.
+            .Unknown(_) => return .Pass,
+        }
+    }
+    if !questions.is_empty() { return .Ask(questions) }
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
+    for item in seen.items {
+        if item.entry.is_dir() && !used.contains(item.entry.name) {
+            claims.push(bloodlet.rules.Claim {
+                kind: .ToolchainVersion, target: .Kept(item.path.clone()), reason: "No .nvmrc in ${seen.root} asks for it",
+            })
+        }
+    }
+    .Found(claims)
+}
+
+test "files in many folders say which version is in use" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        put("$HOME/$NODE_VERSIONS/v18.0.0/bin/node", 8192)?
+        put("$HOME/$NODE_VERSIONS/v20.0.0/bin/node", 8192)?
+        put("$HOME/$NODE_VERSIONS/v22.0.0/bin/node", 8192)?
+        write("$HOME/a/.nvmrc", "v20.0.0\n")?
+        write("$HOME/b/c/.nvmrc", "v22.0.0")?
+        let rules: Vec<bloodlet.rules.Rule> = [.Whole { name: "example.node", collect: collect_node, judge: judge_node }]
+        let r = bloodlet.scan.scan_with(HOME, HOME, rules)?
+        assert found(r) == ["$HOME/$NODE_VERSIONS/v18.0.0, 8192"]
+        put("$HOME/d/.nvmrc", bloodlet.MAX_TEXT + 1)?
+        assert bloodlet.scan.scan_with(HOME, HOME, rules)?.findings.is_empty()
+    }
+}
+
+// 4. Files that aren't findings are compared with each other, by size and then by content.
+
+priv const LARGE: u64 = 8192
+
+priv fn collect_large(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
+    let out: Vec<bloodlet.rules.Target> = []
+    for e in folder.entries {
+        if e.is_file() && !e.in_cloud && e.len >= LARGE { out.push(.Inside(e.name.clone())) }
+    }
+    out
+}
+
+/// Reads only files that share their size with another one, because reading is slow.
+priv fn judge_duplicates(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    let sizes: Map<u64, u64> = Map.new()
+    let files: Set<u64> = Set.new()
+    let candidates: Vec<bloodlet.rules.Item> = []
+    for item in seen.items {
+        // Two names of one file are not two copies.
+        if item.claimed || !files.insert(item.entry.id.low) { continue }
+        sizes.insert(item.entry.len, (sizes.lookup(item.entry.len) ?? 0) + 1)
+        candidates.push(item.clone())
+    }
+    let questions: Vec<bloodlet.rules.Question> = []
+    let first: Map<bloodlet.Digest, str> = Map.new()
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
+    for item in candidates {
+        if (sizes.lookup(item.entry.len) ?? 0) < 2 { continue }
+        match answers.digest(item.path) {
+            .NotAsked => questions.push(.Digest(item.path.clone())),
+            .Unknown(_) => {},
+            .Known(digest) => if first.lookup(digest) is .Some(original) {
+                claims.push(bloodlet.rules.Claim {
+                    kind: .DuplicateFile, target: .Kept(item.path.clone()), reason: "It has the same content as $original",
+                })
+            } else {
+                first.insert(digest, item.path.clone())
+            },
+        }
+    }
+    if questions.is_empty() { .Found(claims) } else { .Ask(questions) }
+}
+
+test "large files are compared by content, and one copy is always kept" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        put("/r/a", 8192)?
+        put("/r/b", 8192)?
+        put("/r/longer", 8193)?
+        put("/r/small", 1)?
+        put("/r/small2", 1)?
+        std.sys.Fs.write("/r/other", Vec.filled(8192, 1u8))?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("/r/a"), std.path.OsPath.from_str("/r/a_again"))?
+        let r = bloodlet.scan.scan_with("/r", HOME, [.Whole { name: "example.duplicates", collect: collect_large, judge: judge_duplicates }])?
+        assert found(r) == ["/r/b, 8192"]
+        assert r.findings[0].reason == "It has the same content as /r/a"
+    }
+}

@@ -17,27 +17,34 @@ priv fn project_in(parent: str, name: str) -> bloodlet.rules.Folder {
     folder_at("$parent/$name", [item("info.plist", .File), item("Build", .Dir)])
 }
 
-priv fn claims_of(v: bloodlet.rules.Verdict) -> Vec<bloodlet.rules.Claim> {
+priv fn claims_of(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> {
     match v {
         .Found(claims) => claims.clone(),
         _ => [],
     }
 }
 
-priv fn is_pass(v: bloodlet.rules.Verdict) -> bool {
+priv fn is_pass(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> bool {
     match v {
         .Pass => true,
         _ => false,
     }
 }
 
-priv fn judged(name: str, text: str) -> bloodlet.rules.Verdict {
-    judge_project(project_in(DEFAULT_PARENT, name), .Text(text.clone()))
+/// Judges `folder` when the scanner's answer about its info.plist is `plist`.
+priv fn judge_plist(folder: bloodlet.rules.Folder, move plist: bloodlet.rules.Reply<str, bloodlet.Unread>) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    let answers = bloodlet.rules.Answers.new()
+    answers.texts.insert(folder.at("info.plist"), plist)
+    judge_project(folder, answers)
+}
+
+priv fn judged(name: str, text: str) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    judge_plist(project_in(DEFAULT_PARENT, name), .Known(text.clone()))
 }
 
 test "a project folder asks to read its info.plist" {
-    let v = judge_project(project_in(DEFAULT_PARENT, "App-$SUFFIX"), .NotRead)
-    assert (match v { .Read(name) => name == "info.plist", _ => false })
+    let v = judge_plist(project_in(DEFAULT_PARENT, "App-$SUFFIX"), .NotAsked)
+    assert (match v { .Ask(q) => q.len() == 1 && q[0] is .Text(path) && path == "$DEFAULT_PARENT/App-$SUFFIX/info.plist", _ => false })
 }
 
 test "a plist with a WorkspacePath is proof, and the claim says what was seen" {
@@ -54,7 +61,7 @@ test "a plist with a WorkspacePath is proof, and the claim says what was seen" {
 
 test "the folder may be anywhere" {
     let moved = project_in("/Volumes/Fast/Xcode", "App-$SUFFIX")
-    let claims = claims_of(judge_project(moved, .Text(PLIST)))
+    let claims = claims_of(judge_plist(moved, .Known(PLIST)))
     assert claims.len() == 1
     assert !claims[0].unsure
 }
@@ -99,15 +106,15 @@ test "a key with no string or an empty string is not proof" {
 
 test "the name alone is not proof" {
     let decoy = folder_at("$DEFAULT_PARENT/App-$SUFFIX", [item("Build", .Dir)])
-    assert is_pass(judge_project(decoy, .NotRead))
-    assert is_pass(judge_project(decoy, .Unreadable))
+    assert is_pass(judge_plist(decoy, .NotAsked))
+    assert is_pass(judge_plist(decoy, .Unknown(.Denied)))
 }
 
 test "an info.plist that is not a plain file is not looked at" {
     let linked = folder_at("$DEFAULT_PARENT/App-$SUFFIX", [item("info.plist", .Symlink)])
-    assert is_pass(judge_project(linked, .NotRead))
+    assert is_pass(judge_plist(linked, .NotAsked))
     let nested = folder_at("$DEFAULT_PARENT/App-$SUFFIX", [item("info.plist", .Dir)])
-    assert is_pass(judge_project(nested, .NotRead))
+    assert is_pass(judge_plist(nested, .NotAsked))
 }
 
 test "names must be a name, a dash and exactly 28 lowercase letters" {
@@ -126,12 +133,12 @@ test "names must be a name, a dash and exactly 28 lowercase letters" {
 }
 
 test "a wrong name is never read" {
-    assert is_pass(judge_project(project_in(DEFAULT_PARENT, "App-abc"), .NotRead))
-    assert is_pass(judge_project(project_in(DEFAULT_PARENT, "ModuleCache.noindex"), .NotRead))
+    assert is_pass(judge_plist(project_in(DEFAULT_PARENT, "App-abc"), .NotAsked))
+    assert is_pass(judge_plist(project_in(DEFAULT_PARENT, "ModuleCache.noindex"), .NotAsked))
 }
 
 test "an unreadable info.plist is claimed unsure in the default place" {
-    let claims = claims_of(judge_project(project_in(DEFAULT_PARENT, "App-$SUFFIX"), .Unreadable))
+    let claims = claims_of(judge_plist(project_in(DEFAULT_PARENT, "App-$SUFFIX"), .Unknown(.Denied)))
     assert claims.len() == 1
     assert claims[0].unsure
     assert claims[0].project == .None
@@ -140,9 +147,9 @@ test "an unreadable info.plist is claimed unsure in the default place" {
 }
 
 test "an unreadable info.plist elsewhere is not claimed" {
-    assert is_pass(judge_project(project_in("/Volumes/Fast/Xcode", "App-$SUFFIX"), .Unreadable))
-    assert is_pass(judge_project(project_in("/Users/x/Library/Developer/Xcode/DerivedData/Deeper", "App-$SUFFIX"), .Unreadable))
-    assert is_pass(judge_project(project_in("/Users/y/Library/Developer/Xcode/DerivedData", "App-$SUFFIX"), .Unreadable))
+    assert is_pass(judge_plist(project_in("/Volumes/Fast/Xcode", "App-$SUFFIX"), .Unknown(.Denied)))
+    assert is_pass(judge_plist(project_in("/Users/x/Library/Developer/Xcode/DerivedData/Deeper", "App-$SUFFIX"), .Unknown(.Denied)))
+    assert is_pass(judge_plist(project_in("/Users/y/Library/Developer/Xcode/DerivedData", "App-$SUFFIX"), .Unknown(.Denied)))
 }
 
 priv fn caches_folder(path: str) -> bloodlet.rules.Folder {
@@ -155,7 +162,7 @@ priv fn caches_folder(path: str) -> bloodlet.rules.Folder {
 }
 
 test "the shared caches are claimed by where they are" {
-    let claims = claims_of(judge_shared_caches(caches_folder(DEFAULT_PARENT), .NotRead))
+    let claims = claims_of(judge_shared_caches(caches_folder(DEFAULT_PARENT), bloodlet.rules.Answers.new()))
     assert claims.len() == 2
     assert (match claims[0].target { .Inside(name) => name == "ModuleCache.noindex", _ => false })
     assert (match claims[1].target { .Inside(name) => name == "SymbolCache.noindex", _ => false })
@@ -165,12 +172,12 @@ test "the shared caches are claimed by where they are" {
 }
 
 test "the shared caches elsewhere or with none present are not claimed" {
-    assert is_pass(judge_shared_caches(caches_folder("/Volumes/Fast/DerivedData"), .NotRead))
-    assert is_pass(judge_shared_caches(caches_folder("/Users/y/Library/Developer/Xcode/DerivedData"), .NotRead))
-    assert is_pass(judge_shared_caches(folder_at(DEFAULT_PARENT, [item("App-$SUFFIX", .Dir)]), .NotRead))
+    assert is_pass(judge_shared_caches(caches_folder("/Volumes/Fast/DerivedData"), bloodlet.rules.Answers.new()))
+    assert is_pass(judge_shared_caches(caches_folder("/Users/y/Library/Developer/Xcode/DerivedData"), bloodlet.rules.Answers.new()))
+    assert is_pass(judge_shared_caches(folder_at(DEFAULT_PARENT, [item("App-$SUFFIX", .Dir)]), bloodlet.rules.Answers.new()))
 }
 
 test "the rules are in the order the scanner shows a folder to them" {
-    let names = rules().map { r => r.name.clone() }
+    let names = rules().map { r => match r { .Folder { name, .. } | .Whole { name, .. } => name.clone() } }
     assert names == ["derived_data.project", "derived_data.shared_caches"]
 }

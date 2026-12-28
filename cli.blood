@@ -10,7 +10,7 @@ pub struct Outcome {
 
 priv const USAGE: str = "usage: bloodlet scan <path>\n"
 
-pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, std.sys.Fs, std.sys.Clock } {
+pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, bloodlet.Commands, std.sys.Fs, std.sys.Clock } {
     if args.len() != 2 || args[0] != "scan" || args[1].is_empty() { return fail_with(USAGE, 2) }
     let path = strip_slashes(args[1])
     let shown = bloodlet.report.escape(path)
