@@ -26,6 +26,15 @@ pub layer Disk.Memory: Disk needs { std.sys.Fs } {
             std.sys.IoError { .. } | std.Malformed { .. } => fail ReadError { why: .Denied },
         }
     }
+
+    fn digest(dir: str, name: str) -> Digest fails { ReadError } {
+        let found = memory_entry("$dir/$name", name)?
+        if !found.is_file() { fail ReadError { why: .Symlink } }
+        let bytes = try { std.sys.Fs.read("$dir/$name")? } catch {
+            std.sys.IoError { .. } => fail ReadError { why: .Denied },
+        }
+        Digest { bytes: std.hash.blake3(bytes) }
+    }
 }
 
 priv fn memory_entry(path: str, name: str) -> Entry needs { std.sys.Fs } fails { ReadError } {

@@ -447,15 +447,18 @@ fn unread_panel(mut v: ui.View<bloodlet.app.Msg>, f: bloodlet.gore.Fit, s: Scree
                         v.describe(0, words)
                         put(mut v, local, shorten(words, 58), 0.0, y - top + 8.0, 410.0, Ink { size: 12.0, color: bone() })
                     } else {
-                        let skipped = a.skipped[r - 1]
-                        v.describe(0, "${bloodlet.report.escape(skipped.path)}: ${skipped.why.words()}")
-                        put(mut v, local, shorten(bloodlet.report.escape(tilde(skipped.path, a.home)), 58), 0.0, y - top + 4.0, 410.0, Ink { size: 12.0, color: flesh() })
-                        put(mut v, local, skipped.why.words(), 0.0, y - top + 22.0, 410.0, Ink { size: 11.0, color: ash() })
+                        let (what, why) = match a.skipped[r - 1] {
+                            .Path { path, why } => (bloodlet.report.escape(tilde(path, a.home)), why.words()),
+                            .Tool { tool, why } => (tool.clone(), why.words()),
+                        }
+                        v.describe(0, "$what: $why")
+                        put(mut v, local, shorten(what, 58), 0.0, y - top + 4.0, 410.0, Ink { size: 12.0, color: flesh() })
+                        put(mut v, local, why, 0.0, y - top + 22.0, 410.0, Ink { size: 11.0, color: ash() })
                     }
                 }
             }
         }
-        header(mut v, g, "Not scanned", "Missing from every size on this screen")
+        header(mut v, g, "Not scanned", "Missing from what this screen shows")
         button(mut v, g, s, "close", ui.Rect.new(PANEL_W - 110.0, 24.0, 90.0, 32.0), "Close", false, .Close)
     }
 }

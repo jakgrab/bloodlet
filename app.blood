@@ -112,6 +112,7 @@ pub fn App.progress(mut a: App, move report: bloodlet.scan.Report) {
 /// The finished scan. The organs are decided now, once.
 pub fn App.finish(mut a: App, move report: bloodlet.scan.Report) {
     a.read = report.total
+    a.keep_choices(report.findings)
     a.findings = report.findings
     a.skipped = report.skipped
     a.live = bloodlet.organs.follow(a.findings, a.remembered, a.live)
@@ -120,6 +121,20 @@ pub fn App.finish(mut a: App, move report: bloodlet.scan.Report) {
     a.settled = .Some(done.layout)
     a.phase = .Done
     a.regroup()
+}
+
+/// The end of a scan can replace findings with a larger one around them. If one of them was
+/// unselected by hand, the larger one doesn't start selected.
+priv fn App.keep_choices(mut a: App, next: Vec<bloodlet.Finding>) {
+    let left_out: Vec<str> = []
+    for f in a.findings {
+        if f.place is .Path { path, .. } && a.flipped.contains(path) && !a.is_selected(f) { left_out.push(path.clone()) }
+    }
+    if left_out.is_empty() { return }
+    for f in next {
+        let .Path { path, .. } = f.place else { continue }
+        if a.is_selected(f) && left_out.any({ p => p.starts_with("$path/") }) { a.flip(f) }
+    }
 }
 
 pub fn App.fail(mut a: App, why: str) { a.phase = .Failed { why: why.clone() } }

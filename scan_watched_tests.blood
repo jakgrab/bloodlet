@@ -17,8 +17,8 @@ priv fn size_at(r: Report, path: str) -> Option<u64> {
     .None
 }
 
-test "every snapshot is a part of the finished report" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+test "without whole-scan rules, every snapshot is a part of the finished report" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         let seen: Vec<Report> = []
         let done = scan_watched(HOME, HOME, { w =>
@@ -45,7 +45,7 @@ test "every snapshot is a part of the finished report" {
 }
 
 test "a finding never gets smaller while the scan goes on" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         let seen: Vec<Report> = []
         let _ = scan_watched(HOME, HOME, { w =>
@@ -62,7 +62,7 @@ test "a finding never gets smaller while the scan goes on" {
 }
 
 test "a scan that was stopped has no report" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         let calls: u64 = 0
         let stopped = stops({ _ =>
@@ -74,7 +74,7 @@ test "a scan that was stopped has no report" {
     }
 }
 
-priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
+priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
     try {
         let _ = scan_watched(HOME, HOME, tell)?
         false
@@ -85,8 +85,40 @@ priv fn stops(tell: Walk -> bool) -> bool needs { bloodlet.Disk, std.sys.Clock }
 }
 
 test "stopping at once also leaves no report" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         tree()?
         assert stops({ _ => false })?
+    }
+}
+
+test "a snapshot measures a finding with the things kept inside it" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        file("/r/victim/a/b/x", 4096)?
+        file("/r/victim/a/y", 8192)?
+        file("/r/victim/z", 4096)?
+        let rules: Vec<bloodlet.rules.Rule> = [rule("a", victim_as_cache), whole(keep_all, pass_whole)]
+        let sizes: Vec<u64> = []
+        let done = watch_with("/r", HOME, rules, { w =>
+            if size_at(w.report(), "/r/victim") is .Some(n) { sizes.push(n) }
+            true
+        })?
+        assert sizes == [4096, 12288, 16384]
+        assert size_at(done, "/r/victim") == .Some(16384)
+    }
+}
+
+test "a whole-scan rule replaces what snapshots showed only once the walk has ended" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
+        file("/r/victim/box/a", 1)?
+        file("/r/victim/y", 1)?
+        let rules: Vec<bloodlet.rules.Rule> = [rule("a", box_a), whole(keep_all, claim_x_then_victim)]
+        let last: Vec<str> = []
+        let done = watch_with("/r", HOME, rules, { w =>
+            last = reasons(w.report())
+            true
+        })?
+        assert last == ["a"]
+        assert reasons(done) == ["whole"]
+        assert size_at(done, "/r/victim") == .Some(8192)
     }
 }

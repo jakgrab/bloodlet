@@ -5,6 +5,13 @@ namespace bloodlet
 /// `other_dev` is on another device. A folder called `gappy` has one entry that can't be described.
 /// Put it above `Disk.Memory`.
 pub layer Disk.Flaky: Disk needs { Disk } {
+    fn look(path: str) -> Entry fails { ReadError } {
+        let e = Disk.look(path)?
+        if path.ends_with("/cloud") { e.in_cloud = true }
+        if path.ends_with("/other_dev") { e.id = std.sys.FileId { dev: e.id.dev + 1, low: e.id.low } }
+        e
+    }
+
     fn list(path: str, id: std.sys.FileId) -> Listing fails { ReadError } {
         if path.ends_with("/denied") { fail ReadError { why: .Denied } }
         let found = Disk.list(path, id)?

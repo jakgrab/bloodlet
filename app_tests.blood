@@ -199,3 +199,19 @@ test "scrolling stays inside the list, and opening another panel starts at the t
     a.update(.Unread)
     assert a.scroll == 0.0
 }
+
+priv fn npm_with(path: str, bytes: u64) -> bloodlet.scan.Report {
+    report([finding(.NpmCache, .Regrows, path, bytes), finding(.NpmCache, .Regrows, "/h/npm2", 50)])
+}
+
+test "a larger finding that replaces one unselected by hand does not start selected" {
+    let a = fresh()
+    a.progress(npm_with("/h/npm/a", 100))
+    a.update(.Row { id: "/h/npm/a" })
+    a.finish(npm_with("/h/npm", 300))
+    assert !is_picked(a, "/h/npm") && is_picked(a, "/h/npm2")
+    let b = fresh()
+    b.progress(npm_with("/h/npm/a", 100))
+    b.finish(npm_with("/h/npm", 300))
+    assert is_picked(b, "/h/npm")
+}

@@ -165,7 +165,7 @@ test "a click on a report-only organ opens it, and Escape closes it" {
 }
 
 test "the not scanned button opens its list and Escape closes it" {
-    let skipped: Vec<bloodlet.scan.Skipped> = [bloodlet.scan.Skipped { path: "/h/Library/Mail", why: .Denied }]
+    let skipped: Vec<bloodlet.scan.Skipped> = [.Path { path: "/h/Library/Mail", why: .Denied }, .Tool { tool: "simctl", why: .TimedOut }]
     let s = screen(report(mixed(), skipped))
     let w = scene()
     let sh = ui.FakeShell {}

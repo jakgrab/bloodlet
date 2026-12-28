@@ -1,0 +1,36 @@
+/// `run_fixed` on programs every Mac has. The tools in `Query` are never run here.
+namespace bloodlet
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn try_run(program: str, move args: Vec<str>, timeout_ns: u64, max_output: u64) -> Result<str, RunError> needs { std.sys.Process } {
+    try run_fixed(Fixed { tool: "t", program: program.clone(), args }, timeout_ns, max_output)
+}
+
+test "arguments reach the program as they are, never through a shell" {
+    provide { std.sys.Host } {
+        assert try_run("/bin/echo", ["$$HOME; echo b", "*"], 20 * SECOND, 1000) == .Ok("$$HOME; echo b *\n")
+    }
+}
+
+test "a command that doesn't answer says why" {
+    provide { std.sys.Host } {
+        assert try_run("/no/such/tool", [], 20 * SECOND, 1000) == .Err(RunError { why: .Missing })
+        assert try_run("/usr/bin/false", [], 20 * SECOND, 1000) == .Err(RunError { why: .Exited { code: 1 } })
+        assert try_run("/bin/sleep", ["30"], SECOND / 5, 1000) == .Err(RunError { why: .TimedOut })
+        assert try_run("/bin/echo", ["0123456789"], 20 * SECOND, 5) == .Err(RunError { why: .TooLong })
+        assert try_run("/usr/bin/printf", ["\\377"], 20 * SECOND, 1000) == .Err(RunError { why: .NotText })
+    }
+}
+
+test "a program that reads its input gets none" {
+    provide { std.sys.Host } {
+        assert try_run("/bin/cat", [], 5 * SECOND, 1000) == .Ok("")
+    }
+}
+
+test "every command is an absolute path" {
+    for q in Query.values() {
+        assert q.fixed().program.starts_with("/")
+    }
+}

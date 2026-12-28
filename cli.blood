@@ -18,7 +18,7 @@ pub struct Outcome {
 
 priv const USAGE: str = "usage: bloodlet                 open the window and scan your home folder\n       bloodlet open <path>     open the window and scan one folder\n       bloodlet scan <path>     scan one folder and print what it finds\n       bloodlet forget          forget where the organs were\n"
 
-pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, std.sys.Fs, std.sys.Clock } {
+pub fn run(args: Vec<str>, home: Option<str>) -> Outcome needs { bloodlet.Disk, bloodlet.Commands, std.sys.Fs, std.sys.Clock } {
     if args.is_empty() { return open_window(home, .None) }
     if args[0] == "open" && args.len() == 2 && !args[1].is_empty() { return open_window(home, .Some(args[1].clone())) }
     if args[0] == "forget" && args.len() == 1 { return forget(home) }
