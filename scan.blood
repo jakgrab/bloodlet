@@ -23,6 +23,7 @@ pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, std.sys.Clock
 }
 
 /// A scan the caller stopped, so there is no complete report.
+@derive(Copy)
 pub struct Stopped {}
 
 /// Like `scan`, but after each folder it gives `tell` the walk so far, and goes on only while `tell`

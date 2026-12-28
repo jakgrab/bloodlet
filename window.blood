@@ -1,0 +1,121 @@
+/// The window: scans a folder on another thread and shows what it finds as it goes.
+///
+/// The scan only reads. It reaches the screen through a channel that is emptied once a frame, and
+/// a snapshot that arrives while a newer one waits is dropped unseen. Closing the window stops the
+/// scan at its next folder.
+namespace bloodlet.window
+
+/// How often a hidden window checks whether it can be seen again.
+const NAP_MS: u64 = 250
+/// The least time between two snapshots of a running scan.
+const SNAP_NS: u64 = 100000000
+
+enum Update {
+    Snapshot { report: bloodlet.scan.Report }
+    Done { report: bloodlet.scan.Report }
+    Failed { why: str }
+}
+
+struct State {
+    screen: bloodlet.view.Screen
+    t: f32 = 0.0
+}
+
+fn on(mut s: State, move msg: bloodlet.app.Msg, move cmds: ui.Cmds<bloodlet.app.Msg>) -> ui.Cmds<bloodlet.app.Msg> {
+    s.screen.app.update(msg)
+    move cmds
+}
+
+fn draw(s: State, mut v: ui.View<bloodlet.app.Msg>) { bloodlet.view.draw(s.screen, mut v) }
+
+/// Scans `target` in a window until it is closed. Returns the exit status.
+pub fn open(target: bloodlet.cli.Target) -> u8 needs { std.tasks.Tasks, bloodlet.Disk, std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost, bloodlet.gore.Mac, bloodlet.capacity.Mac } {
+    let sh = ui.Window.open(1280.0, 800.0, "Bloodlet", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2 }
+    defer sh.close()
+    let _ = sh.font(bloodlet.view.SERIF, "assets/fonts/LibreCaslonCondensed-SemiBold.ttf", 6)
+    let _ = sh.font(bloodlet.view.MONO, "assets/fonts/OpenMono-Regular.ttf", 4)
+    let _ = sh.font(bloodlet.view.MONO_B, "assets/fonts/OpenMono-Bold.ttf", 7)
+    let skin = bloodlet.gore.Skin.dress(sh)
+    let remembered = bloodlet.memory.load(target.home)
+    let app = bloodlet.app.App.new(target.root, target.home, std.sys.Clock.wall(), remembered, bloodlet.capacity.of(target.root))
+    let s = State { screen: bloodlet.view.Screen.new(app, skin, false) }
+    let w = ui.Scene.new<bloodlet.app.Msg>(1280.0, 800.0)
+    w.reserve_paint(bloodlet.view.marks())
+    w.prefer(.Full)
+    let ev = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let saved = false
+    scope {
+        let ch = std.sync.Channel.unbounded<Update>()
+        let stop = std.sync.Atomic.new(false)
+        let sent = std.sync.Atomic.new(0u64)
+        let job = fork {
+            let outcome: Option<Update> = try { Option<Update>.Some(Update.Done { report: bloodlet.scan.scan_watched(target.root, target.home, { walk =>
+                let now = std.perf.now_ns()
+                if now - sent.load(.Relaxed) >= SNAP_NS {
+                    sent.store(now, .Relaxed)
+                    let _ = ch.try_send(Update.Snapshot { report: walk.report() })
+                }
+                !stop.load(.Relaxed)
+            })? }) } catch {
+                bloodlet.scan.Stopped { .. } => .None,
+                bloodlet.ReadError { why } => .Some(Update.Failed { why: "Can't scan: ${why.words()}" }),
+            }
+            if outcome is .Some(u) { let _ = ch.try_send(u) }
+        }
+        let last = std.perf.now_ns()
+        let resting = false
+        let inbox: Vec<Update> = []
+        loop {
+            let now = std.perf.now_ns()
+            let _ = ch.drain(mut inbox)
+            let arrived = !inbox.is_empty()
+            let newest: Option<bloodlet.scan.Report> = .None
+            for u in move inbox {
+                match u {
+                    .Snapshot { report } => newest = .Some(report),
+                    .Done { report } => {
+                        s.screen.app.finish(report)
+                        newest = .None
+                    },
+                    .Failed { why } => s.screen.app.fail(why),
+                }
+            }
+            inbox = []
+            if newest is .Some(report) { s.screen.app.progress(report) }
+            if arrived { w.invalidate() }
+            if !saved && s.screen.app.phase is .Done && target.root == target.home {
+                saved = true
+                if s.screen.app.settled is .Some(layout) {
+                    try { bloodlet.memory.save(target.home, layout)? } catch {
+                        std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloodlet: can't remember where the organs are"),
+                    }
+                }
+            }
+            let seen = bloodlet.gore.in_sight()
+            let kind = ui.engine.FrameKind.Idle
+            if seen {
+                let still = bloodlet.gore.wants_stillness()
+                if still != s.screen.still {
+                    s.screen.still = still
+                    s.screen.pulse = if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} }
+                    w.invalidate()
+                }
+                let dt = if resting { 0.0 } else { std.num.min((now - last).to_f32() / 1.0e9, 0.1) }
+                s.screen.pulse.advance(dt, .Resting)
+                if !still { w.invalidate() }
+                kind = w.step_host_with(s, mut sh, draw)
+            }
+            last = now
+            let active = seen && (!s.screen.still || w.wants_frame())
+            let idle = kind == .Idle && !active
+            if !idle || !resting { let _ = sh.present(mut w, kind, active) }
+            resting = idle
+            if !sh.poll_inputs_with(if seen { 100 } else { NAP_MS }, mut ev.items.slice_mut(0, 32), mut w, mut s, ui.OutlineText {}, draw, on) { break }
+        }
+        stop.store(true, .Relaxed)
+        job.join_ok()
+        std.sync.Channel.release(move ch)
+    }
+    0
+}

@@ -1,0 +1,215 @@
+namespace bloodlet.view
+
+priv fn finding(kind: bloodlet.Kind, class: bloodlet.Class, path: str, bytes: u64) -> bloodlet.Finding {
+    bloodlet.Finding {
+        kind, class, place: .Path { path: path.clone(), id: std.sys.FileId { dev: 1, low: bytes } },
+        allocated: bytes, reason: "seen",
+    }
+}
+
+priv fn report(fs: Vec<bloodlet.Finding>, skipped: Vec<bloodlet.scan.Skipped>) -> bloodlet.scan.Report {
+    let findings = fs.clone()
+    let total: u64 = 0
+    for f in findings { total += f.allocated }
+    findings.sort_by { a, b => std.Ord.cmp(b.allocated, a.allocated) }
+    bloodlet.scan.Report { root: "/h", total, findings, skipped: skipped.clone() }
+}
+
+priv fn mixed() -> Vec<bloodlet.Finding> {
+    [
+        finding(.NpmCache, .Regrows, "/h/npm", 5000000000),
+        finding(.DockerVolume, .Review, "/h/vol", 4000000000),
+        finding(.BloatedRepository, .Review, "/h/repo", 3000000000),
+        finding(.NodeModules, .Regrows, "/h/p/node_modules", 2000000000),
+    ]
+}
+
+priv fn screen(move r: bloodlet.scan.Report) -> Screen {
+    let a = bloodlet.app.App.new("/h", "/h", std.time.Timestamp { ns: 0 }, bloodlet.organs.Layout.empty(), .None)
+    a.finish(r)
+    Screen.new(a, .Flat, true)
+}
+
+priv fn on(mut s: Screen, move msg: bloodlet.app.Msg, move cmds: ui.Cmds<bloodlet.app.Msg>) -> ui.Cmds<bloodlet.app.Msg> {
+    s.app.update(msg)
+    move cmds
+}
+
+priv fn scene() -> ui.Scene<bloodlet.app.Msg> {
+    let w = ui.Scene.new<bloodlet.app.Msg>(1280.0, 800.0)
+    w.reserve_paint(marks())
+    w
+}
+
+priv fn frame(mut w: ui.Scene<bloodlet.app.Msg>, s: Screen, mut sh: ui.FakeShell) {
+    w.invalidate()
+    let _ = w.step_outline_with(s, mut sh, ui.OutlineText {}, draw)
+}
+
+priv fn click(mut w: ui.Scene<bloodlet.app.Msg>, mut s: Screen, mut sh: ui.FakeShell, x: f32, y: f32) {
+    frame(mut w, s, mut sh)
+    w.input_with(mut s, .Move { x, y }, draw, on)
+    w.input_with(mut s, .Down { x, y }, draw, on)
+    w.input_with(mut s, .Up { x, y }, draw, on)
+    frame(mut w, s, mut sh)
+}
+
+priv fn press(mut w: ui.Scene<bloodlet.app.Msg>, mut s: Screen, mut sh: ui.FakeShell, key: ui.KeyIn) {
+    frame(mut w, s, mut sh)
+    w.input_with(mut s, .Key { key }, draw, on)
+    frame(mut w, s, mut sh)
+}
+
+priv fn organ(s: Screen, name: str) -> u64 {
+    for o in s.app.organs {
+        if o.name == name { return o.place }
+    }
+    99
+}
+
+priv fn biggest(s: Screen) -> u64 {
+    let best = 0
+    for o in s.app.organs {
+        if o.members.len() > best { best = o.members.len() }
+    }
+    for o in s.app.organs {
+        if o.members.len() == best { return o.place }
+    }
+    99
+}
+
+// ---- Layout ----
+
+priv fn overlaps(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+priv fn hits_circle(r: ui.Rect, x: f32, y: f32, radius: f32) -> bool {
+    let cx = std.num.clamp(x, r.x, r.x + r.w)
+    let cy = std.num.clamp(y, r.y, r.y + r.h)
+    (cx - x) * (cx - x) + (cy - y) * (cy - y) < radius * radius
+}
+
+test "at their largest, no organ, label, the heart or the bar overlaps another" {
+    for i in 0..bloodlet.organs.PLACES {
+        let h = hang(i)
+        let at = label_box(h, h.r)
+        assert at.x >= 0.0 && at.x + at.w <= 1280.0 && at.y >= 0.0 && at.y + at.h <= BAR_Y
+        assert h.x - h.r >= 0.0 && h.x + h.r <= 1280.0 && h.y - h.r >= 0.0 && h.y + h.r <= BAR_Y
+        assert !hits_circle(at, HEART.x, HEART.y, HEART.r)
+        let dx = h.x - HEART.x
+        let dy = h.y - HEART.y
+        assert std.f32.sqrt(dx * dx + dy * dy) > h.r + HEART.r
+        for j in 0..bloodlet.organs.PLACES {
+            if j == i { continue }
+            let o = hang(j)
+            assert !overlaps(at, label_box(o, o.r))
+            assert !hits_circle(at, o.x, o.y, o.r)
+        }
+    }
+}
+
+test "every organ fits its place at the common scale, and a tiny one is still drawn" {
+    let s = screen(report(mixed(), []))
+    let k = common_scale(s.app.organs)
+    for o in s.app.organs {
+        assert radius(o.bytes, k, hang(o.place).r) <= hang(o.place).r
+    }
+    assert radius(1, k, 96.0) >= 14.0
+    assert radius(4000000000, k, 96.0) > 2.0 * radius(1000000000, k, 96.0) - 1.0
+}
+
+test "a long name is cut in the middle and never inside a character" {
+    assert shorten("short", 20) == "short"
+    let cut = shorten("/Users/someone/Library/Caches/com.example.app/very/deep/folder", 20)
+    assert cut.len() <= 24 && cut.contains("…")
+    assert cut.starts_with("/Users") && cut.ends_with("folder")
+    let wide = shorten("ééééééééééééééééééééééééé", 9)
+    assert wide.contains("…")
+}
+
+test "the home folder is written as a tilde" {
+    assert tilde("/h", "/h") == "~"
+    assert tilde("/h/a/b", "/h") == "~/a/b"
+    assert tilde("/hh/a", "/h") == "/hh/a"
+}
+
+// ---- Behaviour ----
+
+test "a click on an organ with something selectable flips all of it" {
+    let s = screen(report(mixed(), []))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    let place = organ(s, "npm")
+    let before = s.app.picked()
+    let h = hang(place)
+    click(mut w, mut s, mut sh, h.x, h.y)
+    let after = s.app.picked()
+    assert before.0 == 7000000000 && after.0 == 2000000000
+}
+
+test "a click on a report-only organ opens it, and Escape closes it" {
+    let s = screen(report(mixed(), []))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    let h = hang(organ(s, "h"))
+    click(mut w, mut s, mut sh, h.x, h.y)
+    assert s.app.opened() is .Some(_)
+    press(mut w, mut s, mut sh, .Escape)
+    assert s.app.opened().is_none()
+    let (_, count) = s.app.picked()
+    assert count == 2
+}
+
+test "the not scanned button opens its list and Escape closes it" {
+    let skipped: Vec<bloodlet.scan.Skipped> = [bloodlet.scan.Skipped { path: "/h/Library/Mail", why: .Denied }]
+    let s = screen(report(mixed(), skipped))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    click(mut w, mut s, mut sh, 1144.0, 758.0)
+    assert s.app.unread
+    press(mut w, mut s, mut sh, .Escape)
+    assert !s.app.unread
+}
+
+test "Tab reaches a control and the focus shows" {
+    let s = screen(report(mixed(), []))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    press(mut w, mut s, mut sh, .Tab)
+    assert !w.focused().is_none() && w.focus_visible()
+    press(mut w, mut s, mut sh, .Enter)
+    let (_, count) = s.app.picked()
+    assert count != 2 || s.app.opened() is .Some(_)
+}
+
+test "nothing found says so, and the not scanned button is still there" {
+    let s = screen(report([], []))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    frame(mut w, s, mut sh)
+    assert s.app.organs.is_empty()
+    click(mut w, mut s, mut sh, 1144.0, 758.0)
+    assert s.app.unread
+}
+
+test "five thousand findings in an open panel stay within the reserved paint" {
+    let many: Vec<bloodlet.Finding> = []
+    for i in 0..5000 {
+        many.push(finding(.NodeModules, .Regrows, "/h/p${i}/node_modules", 1000000 + i))
+    }
+    many.push(finding(.NpmCache, .Regrows, "/h/npm", 900000000000))
+    let s = screen(report(many, []))
+    let w = scene()
+    let sh = ui.FakeShell {}
+    let place = biggest(s)
+    s.app.update(.Open { place })
+    assert s.app.rows.len() == 5000
+    frame(mut w, s, mut sh)
+    let first = sh.quads + sh.runs
+    assert first > 20
+    assert first <= marks()
+    s.app.update(.Scroll { dy: 1.0e9 })
+    frame(mut w, s, mut sh)
+    assert sh.hits < 200
+}

@@ -122,7 +122,7 @@ test "an organ that settling removes closes its list" {
         finding(.DerivedData, .Regrows, "/h/DD/b", 300),
         finding(.NpmCache, .Regrows, "/h/npm", 100),
     ]
-    a.progress(report(fs.clone()))
+    a.progress(report(fs))
     assert a.organs.len() == 2
     a.update(.Open { place: pick(a, "Xcode") })
     assert a.opened().is_some() && a.rows.len() == 2
@@ -180,4 +180,22 @@ test "ages in words" {
     assert last_use_words(now, .Some(std.time.Timestamp { ns: 700 * day })) == "last used 10 months ago"
     assert last_use_words(now, .Some(std.time.Timestamp { ns: 0 })) == "last used 2 years ago"
     assert last_use_words(now, .Some(std.time.Timestamp { ns: 2000 * day })) == "last used today"
+}
+
+test "scrolling stays inside the list, and opening another panel starts at the top" {
+    let a = fresh()
+    let many: Vec<bloodlet.Finding> = []
+    for i in 0..200 { many.push(finding(.NodeModules, .Regrows, "/h/p${i}/node_modules", 1000 + i)) }
+    many.push(finding(.NpmCache, .Regrows, "/h/npm", 900000))
+    a.finish(report(many))
+    let big: u64 = 99
+    for o in a.organs { if o.members.len() > 100 { big = o.place } }
+    a.update(.Open { place: big })
+    a.update(.Scroll { dy: 1.0e9 })
+    assert a.scroll == a.list_rows().to_f32() * ROW_H - LIST_H
+    a.update(.Scroll { dy: -1.0e9 })
+    assert a.scroll == 0.0
+    a.update(.Scroll { dy: 100.0 })
+    a.update(.Unread)
+    assert a.scroll == 0.0
 }

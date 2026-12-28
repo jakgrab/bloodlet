@@ -29,7 +29,14 @@ pub enum Msg {
     Unread
     /// Close whichever panel is open.
     Close
+    /// Scroll the open list by `dy` points, down when positive.
+    Scroll { dy: f32 }
 }
+
+/// Height of the list in a panel, in points.
+pub const LIST_H: f32 = 576.0
+pub const ROW_H: f32 = 64.0
+pub const NOTE_H: f32 = 46.0
 
 /// What is selected in one organ.
 @derive(Copy)
@@ -72,13 +79,15 @@ pub struct App {
     pub rows: Vec<u64>
     /// The "Not scanned" list is open.
     pub unread: bool
+    /// How far the open list is scrolled, in points.
+    pub scroll: f32
 }
 
 pub fn App.new(root: str, home: str, now: std.time.Timestamp, remembered: bloodlet.organs.Layout, capacity: Option<Capacity>) -> App {
     App {
         phase: .Scanning, root: root.clone(), home: home.clone(), now, capacity, read: 0, findings: [], skipped: [],
         remembered: remembered.clone(), live: bloodlet.organs.Layout.empty(), settled: .None, organs: [], tallies: [], flipped: Set.new(),
-        open: .None, rows: [], unread: false,
+        open: .None, rows: [], unread: false, scroll: 0.0,
     }
 }
 
@@ -141,6 +150,7 @@ priv fn App.regroup(mut a: App) {
             order => order,
         } }
     }
+    a.scroll = std.num.clamp(a.scroll, 0.0, a.scroll_max())
 }
 
 pub fn App.organ_by_key(a: App, key: str) -> Option<u64> {
@@ -192,6 +202,7 @@ pub fn App.found(a: App) -> u64 {
 }
 
 pub fn App.update(mut a: App, msg: Msg) {
+    let before = (a.open.clone(), a.unread)
     match msg {
         .Organ { place } => if a.organ_at(place) is .Some(i) { a.toggle_organ(i) },
         .Open { place } => {
@@ -210,9 +221,19 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.open = .None
             a.unread = false
         },
+        .Scroll { dy } => a.scroll += dy,
     }
+    if (a.open.clone(), a.unread) != before { a.scroll = 0.0 }
     a.regroup()
 }
+
+/// Height of one row of the open list.
+pub fn App.row_h(a: App) -> f32 { if a.unread { NOTE_H } else { ROW_H } }
+
+/// How many rows the open list has. The "Not scanned" list starts with a row that says what it is about.
+pub fn App.list_rows(a: App) -> u64 { if a.unread { 1 + a.skipped.len() } else { a.rows.len() } }
+
+fn App.scroll_max(a: App) -> f32 { std.num.max(a.list_rows().to_f32() * a.row_h() - LIST_H, 0.0) }
 
 priv fn App.flip(mut a: App, f: bloodlet.Finding) {
     let id = bloodlet.organs.place_id(f)
