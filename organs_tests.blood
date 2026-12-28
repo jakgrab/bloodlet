@@ -184,7 +184,8 @@ test "remembered places survive a change of size" {
 
 test "a place held by a name that is gone is free again" {
     let first = settle([find(.LargeFile, "/h/a", 900, .None), find(.LargeFile, "/h/b", 800, .None)], Layout.empty())
-    let second = settle([find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/z", 100, .None)], first.layout)
+    let fs = [find(.LargeFile, "/h/b", 800, .None), find(.LargeFile, "/h/z", 100, .None)]
+    let second = settle(fs, first.layout.without_missing(fs))
     assert got(second, "b").place == 1
     assert got(second, "z").place == 0
 }

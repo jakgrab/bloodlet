@@ -94,6 +94,11 @@ pub fn Layout.place_of(l: Layout, key: str) -> Option<u64> {
     .None
 }
 
+pub fn Layout.without_missing(l: Layout, findings: [bloodlet.Finding]) -> Layout {
+    let found = found_keys(findings)
+    Layout { slots: l.slots.filter { s => found.contains(s.key) } }
+}
+
 pub struct Settled {
     pub layout: Layout
     pub organs: Vec<Organ>
@@ -148,6 +153,17 @@ priv fn keys_of(f: bloodlet.Finding) -> Keys {
         },
     }
     Keys { item: "item:$id", item_name, part, part_name, group, group_name }
+}
+
+priv fn found_keys(findings: [bloodlet.Finding]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for f in findings {
+        let k = keys_of(f)
+        out.insert(k.item.clone())
+        out.insert(k.part.clone())
+        out.insert(k.group.clone())
+    }
+    out
 }
 
 priv struct Gather {
@@ -246,15 +262,28 @@ pub fn settle(findings: [bloodlet.Finding], remembered: Layout) -> Settled {
         let kept = remembered.place_of(o.key) ?? PLACES
         if kept < PLACES - 1 && taken.insert(kept) { placed.push(Organ { place: kept, ..o }) } else { waiting.push(o) }
     }
+    let found = found_keys(findings)
+    let missing = remembered.slots.filter { s => s.place < PLACES - 1 && !found.contains(s.key) }
+    let open: Vec<u64> = []
+    let held: Vec<u64> = []
+    for p in 0..PLACES - 1 {
+        if taken.contains(p) { continue }
+        if missing.any({ s => s.place == p }) { held.push(p) } else { open.push(p) }
+    }
+    open.append_move(held)
     let next: u64 = 0
     for o in move waiting {
-        while taken.contains(next) { next += 1 }
-        taken.insert(next)
-        placed.push(Organ { place: next, ..o })
+        taken.insert(open[next])
+        placed.push(Organ { place: open[next], ..o })
+        next += 1
     }
     placed.sort_by { a, b => std.Ord.cmp(a.place, b.place) }
     let layout = Layout { slots: [] }
     for o in placed { layout.slots.push(Slot { key: o.key.clone(), name: o.name.clone(), place: o.place }) }
+    for s in missing {
+        if taken.insert(s.place) { layout.slots.push(s.clone()) }
+    }
+    layout.slots.sort_by { a, b => std.Ord.cmp(a.place, b.place) }
     Settled { layout, organs: placed }
 }
 
