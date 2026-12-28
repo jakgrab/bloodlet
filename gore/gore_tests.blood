@@ -51,7 +51,6 @@ fn page(p: Page, mut v: ui.View<u64>) {
         body.paint(mut v, p.skin, p.organs)
     }
 }
-/// Rectangles in the busiest frame: every organ open, dripping, part full and focused.
 fn busiest(skin: bloodlet.gore.Skin) -> u64 {
     let o = bloodlet.gore.Organ { at: bloodlet.gore.Spot { x: 300.0, y: 200.0, r: 90.0 }, shape: 2, level: 0.9, lit: 1.0, cut: 0.6 }
     let w = ui.Scene.open<u64>(8, 1280.0, 800.0)

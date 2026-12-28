@@ -1,4 +1,3 @@
-/// AI coding tools. The plan is in `features/scan-ai-tools.md`.
 namespace bloodlet.rules.ai_tools
 
 pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

@@ -1,28 +1,15 @@
-/// Turns findings into organs: one for each of the biggest things found that goes by one name.
-///
-/// Everything here is pure. Which organ a finding is in comes from the findings alone. The places
-/// organs take (0 to 7, as laid out in `view.blood`) come from the findings and from a `Layout`
-/// remembered from the last scan, so a second scan of the same disk shows the same organs in the
-/// same places. During a scan `follow` and `assign` only add to the organs and grow them. `settle`
-/// decides the final organs once, when the scan ends.
 namespace bloodlet.organs
 
-/// How many organs a body has. The last place always holds "Smaller things".
 pub const PLACES: u64 = 8
 priv const SMALLER: str = "smaller"
 priv const SMALLER_NAME: str = "Smaller things"
 
-/// What a finding's organ is named after.
 pub enum Naming {
-    /// A program or a kind of thing, such as "Xcode" or "Docker".
     Tool(str)
-    /// The project folder it belongs to.
     Project
-    /// The file or folder itself.
     Item
 }
 
-/// The naming of `kind`. Its match has no catch-all, so a new `Kind` can't be added without one.
 pub fn naming(kind: bloodlet.Kind) -> Naming {
     match kind {
         .AppCache => .Item
@@ -63,21 +50,15 @@ pub fn naming(kind: bloodlet.Kind) -> Naming {
     }
 }
 
-/// One organ: the findings that go by one name.
 pub struct Organ {
     pub key: str
     pub name: str
-    /// 0 to 7. 7 is "Smaller things".
     pub place: u64 = 0
-    /// Positions in the findings it was made from.
     pub members: Vec<u64>
-    /// Allocated bytes of its members. At least this much when `unread` is above 0.
     pub bytes: u64
-    /// Things inside its members that weren't read.
     pub unread: u64 = 0
 }
 
-/// Where each remembered organ hangs.
 @derive(std.Json)
 pub struct Slot {
     pub key: str
@@ -92,8 +73,6 @@ pub struct Layout {
 
 pub fn Layout.empty() -> Layout { Layout { slots: [] } }
 
-/// What can be trusted of a layout read from a file: no two organs in one place or under one key,
-/// no place past the last, and only "Smaller things" in the last.
 pub fn Layout.cleaned(l: Layout) -> Layout {
     let out = Layout.empty()
     let places: Set<u64> = Set.new()
@@ -115,16 +94,13 @@ pub fn Layout.place_of(l: Layout, key: str) -> Option<u64> {
     .None
 }
 
-/// What a scan ended with: the organs and where they hang. Save `layout` for the next scan.
 pub struct Settled {
     pub layout: Layout
     pub organs: Vec<Organ>
 }
 
-/// Whether a finding is shown. Something of no size that was read in full isn't.
 pub fn is_shown(f: bloodlet.Finding) -> bool { f.allocated > 0 || f.unread > 0 }
 
-/// What stands for a finding's place for good, even as sizes change: the path, or the owner and name.
 pub fn place_id(f: bloodlet.Finding) -> str {
     match f.place {
         .Path { path, .. } => path.clone(),
@@ -134,8 +110,6 @@ pub fn place_id(f: bloodlet.Finding) -> str {
 
 priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
 
-/// The name of one finding. A project's folders all have the same few names, so the folder around one
-/// comes with it: "web/node_modules".
 priv fn item_name_of(f: bloodlet.Finding) -> str {
     match f.place {
         .Path { path, .. } => if naming(f.kind) is .Project { "${last_part(std.path.parent(path) ?? "")}/${last_part(path)}" } else { last_part(path) },
@@ -143,7 +117,6 @@ priv fn item_name_of(f: bloodlet.Finding) -> str {
     }
 }
 
-/// A finding's names, from the most specific to the least: itself, its part of a big group, its group.
 priv struct Keys {
     item: str
     item_name: str
@@ -202,7 +175,6 @@ priv fn bigger(a: Organ, b: Organ) -> Ordering {
     }
 }
 
-/// The organs the findings make, biggest first, without places. "Smaller things" comes last.
 priv fn arrange(findings: [bloodlet.Finding]) -> Vec<Organ> {
     let all = Gather.new()
     let total: u64 = 0
@@ -239,14 +211,10 @@ priv fn arrange(findings: [bloodlet.Finding]) -> Vec<Organ> {
     out
 }
 
-/// Moves the last of `from` to the end of `to`.
 priv fn demote(mut from: Vec<Organ>, mut to: Vec<Organ>) {
     if (try from.pop()).ok() is .Some(g) { to.push(g) }
 }
 
-/// When one group holds more than half of what was found and has more than one finding, its parts
-/// take its place: by project where that is known, otherwise by kind, and if that gives one part,
-/// by finding. A part that is a project joins the group of that project, if there is one.
 priv fn divide_dominant(move all: Gather, findings: [bloodlet.Finding], total: u64) -> Gather {
     if all.list.is_empty() || all.list[0].bytes * 2 <= total || all.list[0].members.len() < 2 { return all }
     let big = all.list[0].clone()
@@ -265,9 +233,6 @@ priv fn divide_dominant(move all: Gather, findings: [bloodlet.Finding], total: u
     out
 }
 
-/// The organs of a finished scan, and where they hang. Where an organ was remembered in `remembered`
-/// it keeps its place. The rest take free places, biggest first. The same findings in any order
-/// give the same result.
 pub fn settle(findings: [bloodlet.Finding], remembered: Layout) -> Settled {
     let organs = arrange(findings)
     let taken: Set<u64> = Set.new()
@@ -293,10 +258,6 @@ pub fn settle(findings: [bloodlet.Finding], remembered: Layout) -> Settled {
     Settled { layout, organs: placed }
 }
 
-/// During a scan: the layout to show. With a remembered layout that is the remembered one, and nothing
-/// new gets a place. Without one, a group seen for the first time takes the next free place, in the
-/// order of `findings`, until the named places run out. That order must be the walk's: then the places
-/// don't depend on when a snapshot was taken. A finding of no size yet holds its place too. `live` is what was shown before.
 pub fn follow(findings: [bloodlet.Finding], remembered: Layout, live: Layout) -> Layout {
     if !remembered.slots.is_empty() { return remembered.clone() }
     let out = live.clone()
@@ -311,8 +272,6 @@ pub fn follow(findings: [bloodlet.Finding], remembered: Layout, live: Layout) ->
     out
 }
 
-/// The organs of `layout` with the findings in them. A finding goes to the most specific of its names
-/// that `layout` has, and otherwise to "Smaller things". An organ with no findings is left out.
 pub fn assign(findings: [bloodlet.Finding], layout: Layout) -> Vec<Organ> {
     let all = Gather.new()
     for i in 0..findings.len() {

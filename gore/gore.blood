@@ -1,10 +1,3 @@
-/// The body: a beating heart, an organ for each category, and the blood between them.
-///
-/// Callers place everything in a 1280x800 layout that is fitted to the window, and give plain
-/// numbers for how full, lit or cut each organ is. Nothing here knows what an organ stands for.
-///
-/// Each organ, vessel pair and drip is its own small quad, so a pixel only pays for what covers
-/// it. Its state travels in the quad's colours, border and radius (see `shaders.blood`).
 namespace bloodlet.gore
 
 @derive(Copy)
@@ -13,45 +6,32 @@ pub struct Spot { pub x: f32, pub y: f32, pub r: f32 }
 @derive(Copy)
 pub struct Organ {
     pub at: Spot
-    /// Which of the `SHAPES` silhouettes it has.
     pub shape: u64
     /// Share filled with blood, 0 to 1.
     pub level: f32 = 0.0
-    /// 1 while hovered or focused.
     pub lit: f32 = 0.0
     /// How far through being cut open and drained, 0 to 1.
     pub cut: f32 = 0.0
-    /// The size a cut leaves, as a share of the radius. Below 0.4 the organ also dies.
     pub left: f32 = 1.0
-    /// Below 1 it is fading over another organ, and has no vessels or drips of its own.
     pub opacity: f32 = 1.0
 }
 pub const SHAPES: u64 = 8
-/// Its radius now, shrinking as a cut closes.
 fn Organ.radius(o: Organ) -> f32 { o.at.r * (1.0 - (1.0 - o.left) * ease(0.40, 1.0, o.cut)) }
 
-/// The whole picture at one moment.
 @derive(Copy)
 pub struct Body {
     pub heart: Spot
     pub pulse: Pulse
-    /// 1 while something is lit, which quiets everything else.
     pub hush: f32 = 0.0
 }
-
-// ---- The beat ----
 
 @derive(Copy, Eq)
 pub enum Pace { Resting, Cutting, Relieved }
 
-/// Where the beat and the blood are. `.still()` never moves, for reduced motion.
 @derive(Copy)
 pub struct Pulse {
-    /// Beats, 0 to 1.
     phase: f32 = 0.0
-    /// Distance the blood has run, in cells. Every lane repeats after `FLOW_LOOP`.
     flow: f32 = 0.0
-    /// The slow swirl inside an organ, 0 to 1.
     turn: f32 = 0.0
     seconds: f32 = 0.0
     frozen: bool = false
@@ -59,18 +39,14 @@ pub struct Pulse {
 const FLOW_LOOP: f32 = 25.0
 const TURN_S: f32 = 9.67
 const CELL: f32 = 15.0
-/// Beats a pulse needs to travel one point.
 const LAG: f32 = 0.0020
 
-/// Held between beats, when the heart is slack.
 pub fn Pulse.still() -> Pulse { Pulse { phase: 0.9, frozen: true } }
 
 pub fn Pulse.advance(mut p: Pulse, dt: f32, pace: Pace) {
     if p.frozen { return }
-    // Coming back from a hidden window must not make the blood jump.
     let step = std.num.min(dt, 0.1)
     p.seconds += step
-    // A full disk beats a little unevenly.
     let rate: f32 = match pace {
         .Resting => 1.05 * (1.0 + 0.10 * std.f32.sin(p.seconds * 1.3) + 0.06 * std.f32.sin(p.seconds * 3.1))
         .Cutting => 0.45
@@ -78,29 +54,22 @@ pub fn Pulse.advance(mut p: Pulse, dt: f32, pace: Pace) {
     }
     p.phase = std.f32.fract(p.phase + step * rate)
     p.turn = std.f32.fract(p.turn + step / TURN_S)
-    // Blood never stops between beats, but each beat shoves it.
     p.flow += step * (26.0 + 210.0 * squeeze(p.phase)) / CELL
     if p.flow >= FLOW_LOOP { p.flow -= FLOW_LOOP }
 }
 fn kick(u: f32) -> f32 { if u < 0.0 { 0.0 } else { (1.0 - std.f32.exp(0.0 - u * 40.0)) * std.f32.exp(0.0 - u * 6.5) * 1.4 } }
-/// How hard the heart is squeezing at `phase`: a beat, then a softer echo.
 fn squeeze(phase: f32) -> f32 {
     let u = std.f32.fract(phase + 8.0)
     kick(u) + 0.42 * kick(u - 0.30) + kick(u + 1.0)
 }
-/// The beat as an organ feels it, late by its distance from the heart.
 fn Body.felt(b: Body, at: Spot) -> f32 { squeeze(b.pulse.phase - 0.07 - distance(b.heart, at) * LAG) }
 fn distance(a: Spot, b: Spot) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)) }
 
-/// An organ hangs loosely, so it never sits quite where it was put. Labels should use the unmoved spot.
 pub fn Pulse.sway(p: Pulse, at: Spot, i: u64) -> Spot {
     let k = i.to_f32()
     Spot { x: at.x + std.f32.sin(p.seconds * 0.47 + k * 2.1) * 4.0, y: at.y + std.f32.sin(p.seconds * 0.61 + k * 1.3) * 3.5, ..at }
 }
 
-// ---- Layout ----
-
-/// Fits the 1280x800 layout inside the window.
 @derive(Copy)
 pub struct Fit { pub k: f32, pub x: f32, pub y: f32 }
 pub fn Fit.of(window: ui.Size) -> Fit {
@@ -109,8 +78,6 @@ pub fn Fit.of(window: ui.Size) -> Fit {
 }
 pub fn Fit.rect(f: Fit, x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect.new(f.x + x * f.k, f.y + y * f.k, w * f.k, h * f.k) }
 fn Fit.around(f: Fit, at: Spot, reach: f32) -> ui.Rect { f.rect(at.x - reach, at.y - reach, reach * 2.0, reach * 2.0) }
-
-// ---- Drawing ----
 
 /// Three numbers for a shader. `a` stays 1 because the GPU multiplies the others by it.
 fn lanes(r: f32, g: f32, b: f32) -> ui.Color { ui.Color { r, g, b, a: 1.0 } }
@@ -123,7 +90,6 @@ pub fn Body.paint<Msg>(b: Body, mut v: ui.View<Msg>, skin: Skin, organs: [Organ]
         if skin == .Flat { b.paint_flat(mut v, f, organs) } else { b.paint_wet(mut v, f, organs) }
     }
 }
-/// The most rectangles `Body.paint` uses in a frame.
 pub fn marks(organs: u64) -> u64 { 4 + organs * (4 + ROWS) }
 
 fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
@@ -134,7 +100,6 @@ fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
         fill: lanes(b.heart.x / 1000.0, b.heart.y / 1000.0, b.pulse.phase), border_w: 1.0, border_color: lanes(squeeze(b.pulse.phase), 0.0, 0.0)
     })
     for i in 0..organs.len() { if organs[i].opacity >= 1.0 { let _ = v.paint_rect(vessel(b, f, organs[i], i, blood)) } }
-    // 63 points of vessel and glow around the arch, which ends a quarter radius above the heart's centre.
     let r = b.heart.r
     let _ = v.paint_rect(ui.PaintRect {
         at: f.rect(b.heart.x - 0.75 * r - 63.0, b.heart.y - 1.125 * r - 63.0, 1.5 * r + 126.0, 0.875 * r + 63.0), material: AORTA
@@ -145,7 +110,6 @@ fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
     }
     for o in organs {
         let a = std.num.clamp(o.opacity, 0.0, 1.0)
-        // The shader can't draw an organ with no size.
         if a <= 0.0 || o.radius() < 0.5 { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: f.around(o.at, o.at.r * 1.42 + 4.0), material: ORGAN, radius: b.pulse.turn, border_w: (1 + o.shape % SHAPES).to_f32()
@@ -156,7 +120,6 @@ fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
     let _ = v.paint_rect(ui.PaintRect { at: f.around(b.heart, r * 1.25 + 4.0), material: HEART, fill: lanes(b.hush, squeeze(b.pulse.phase), 0.0) })
 }
 
-/// One organ's artery and vein. Two bits say which corner of the quad is the heart, the third which way they bow.
 fn vessel(b: Body, f: Fit, o: Organ, i: u64, blood: ui.Color) -> ui.PaintRect {
     let (dx, dy) = (o.at.x - b.heart.x, o.at.y - b.heart.y)
     let margin = std.f32.ceil(46.0 + 0.12 * distance(b.heart, o.at))
@@ -172,7 +135,6 @@ fn vessel(b: Body, f: Fit, o: Organ, i: u64, blood: ui.Color) -> ui.PaintRect {
 const DRIPS: u64 = 5
 @derive(Copy)
 struct Drip { at: Spot, fall: f32 }
-/// Drip `j` of a cut organ, while it is in the air.
 fn drip(o: Organ, i: u64, j: u64) -> Option<Drip> {
     let fall = (o.cut - 0.34) * 1.9 - j.to_f32() * 0.16
     if o.opacity < 1.0 || o.cut >= 0.985 || fall < 0.0 || fall > 1.0 { return .None }

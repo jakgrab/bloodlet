@@ -1,4 +1,3 @@
-/// How full the disk is. `statfs` is the one question to macOS that nothing in `std` answers.
 namespace bloodlet.capacity
 
 pub extern service Mac {
@@ -8,7 +7,6 @@ pub extern service Mac {
 /// The size of `struct statfs` on macOS.
 priv const STATFS_SIZE: u64 = 2168
 
-/// Space used and total on the disk that holds `path`, or `.None` if macOS wouldn't say.
 pub fn of(path: str) -> Option<bloodlet.app.Capacity> needs { Mac } {
     let raw = Vec.filled(STATFS_SIZE, 0u8)
     let answer: i32 = provide { std.mem.Arena } {
@@ -21,8 +19,7 @@ pub fn of(path: str) -> Option<bloodlet.app.Capacity> needs { Mac } {
     capacity_of(raw)
 }
 
-/// Reads `f_bsize`, `f_blocks` and `f_bavail` from a `struct statfs`. Used is what isn't available
-/// to a program, as Finder counts it.
+/// Reads `f_bsize`, `f_blocks` and `f_bavail` from a `struct statfs`.
 priv fn capacity_of(raw: [u8]) -> Option<bloodlet.app.Capacity> {
     let block = le(raw, 0, 4)
     let blocks = le(raw, 8, 8)

@@ -1,4 +1,3 @@
-/// `Disk` answered from `std.sys.MemFs`, for tests that need a whole tree but no real files.
 namespace bloodlet
 
 /// `MemFs` has no blocks, so each file uses its length rounded up to whole 4 KiB blocks.

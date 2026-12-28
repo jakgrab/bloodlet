@@ -1,12 +1,7 @@
 #!/bin/zsh
-# Frame times of Bloodlet's own window while it scans a made-up home folder, then at rest, with an
-# organ lit, and with the list of an organ open. It also saves a
-# screenshot of each state, of keyboard focus and of Reduce Motion.
-#
 #   tools/measure_app.sh OUT_DIR [RUNS]
 #
-# The home folder is built in a temporary folder and removed afterwards. Nothing is read from your
-# own home folder. A run puts a window in front of everything for 30 seconds, so ask before you start one.
+# A run puts a window in front of everything for 30 seconds, so ask before you start one.
 # Leave the Mac alone while it runs: a window that is covered stops drawing.
 set -e
 out=${1:a}; runs=${2:-3}

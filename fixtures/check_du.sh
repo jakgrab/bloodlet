@@ -1,10 +1,4 @@
 #!/bin/sh
-# Builds a fake home in a temporary folder, scans it with the built binary and compares the
-# numbers with du. Run `blood build` first. Prints both numbers for each check.
-#
-# A file with two names is counted where the scanner meets it first. Folders are visited in
-# reverse name order, so Library is done before Archive, and the link that Archive holds to a file
-# in a finding is already counted in the finding. du of the finding counts it too.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -34,11 +28,11 @@ ln "$project/Build/Products/app" "$project/Build/Products/app_again"
 ln "$project/Build/Products/app" "$home/Archive/outside_link"
 printf 'x' > "$project/Build/sparse.bin"
 dd if=/dev/null of="$project/Build/sparse.bin" bs=1 seek=104857600 2>/dev/null
-# Long names, so that these listings are more than one 64 KiB chunk of the bulk read.
-pad=$(printf 'n%.0s' $(seq 1 180))
+long_name=$(printf 'n%.0s' $(seq 1 180))
+files_past_one_bulk_read=450
 i=0
-while [ $i -lt 450 ]; do
-    printf 'file %d' "$i" > "$project/Build/many/${pad}_$i"
+while [ $i -lt $files_past_one_bulk_read ]; do
+    printf 'file %d' "$i" > "$project/Build/many/${long_name}_$i"
     i=$((i + 1))
 done
 printf 'a' > "$project/Build/my file.txt"
@@ -61,11 +55,12 @@ printf '%s\n' "$out"
 echo "----"
 
 failed=0
-check() { # label scanner du
-    if [ "$2" = "$3" ]; then
-        echo "ok   $1: scanner $2, du $3"
+check() {
+    label=$1 actual=$2 expected=$3
+    if [ "$actual" = "$expected" ]; then
+        echo "ok   $label: got $actual, expected $expected"
     else
-        echo "FAIL $1: scanner $2, du $3"
+        echo "FAIL $label: got $actual, expected $expected"
         failed=1
     fi
 }

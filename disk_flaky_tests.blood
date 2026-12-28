@@ -1,9 +1,5 @@
 namespace bloodlet
 
-/// A `Disk` that fails the way a real one does, for the names a test puts in the tree: a folder
-/// called `denied` can't be listed, `mnt` is another volume, `cloud` is only in iCloud and
-/// `other_dev` is on another device. A folder called `gappy` has one entry that can't be described.
-/// Put it above `Disk.Memory`.
 pub layer Disk.Flaky: Disk needs { Disk } {
     fn look(path: str) -> Entry fails { ReadError } {
         let e = Disk.look(path)?

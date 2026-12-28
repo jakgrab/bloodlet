@@ -31,7 +31,6 @@ priv fn is_pass(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> bool {
     }
 }
 
-/// Judges `folder` when the scanner's answer about its info.plist is `plist`.
 priv fn judge_plist(folder: bloodlet.rules.Folder, move plist: bloodlet.rules.Reply<str, bloodlet.Unread>) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     let answers = bloodlet.rules.Answers.new()
     answers.texts.insert(folder.at("info.plist"), plist)

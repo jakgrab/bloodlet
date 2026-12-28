@@ -1,12 +1,8 @@
-/// What a scan finds, and the shapes a later removal will use.
 namespace bloodlet
 
-/// Where a finding lives.
 @derive(std.Eq)
 pub enum Place {
-    /// A file or folder. `id` is what stood there when it was scanned, so it can be checked again.
     Path { path: str, id: std.sys.FileId }
-    /// Something only its owner can name, such as a Docker volume.
     Owned { owner: Owner, name: str }
 }
 
@@ -18,26 +14,20 @@ pub struct Finding {
     pub allocated: u64
     /// Things inside that weren't read. Above 0, `allocated` is a minimum.
     pub unread: u64 = 0
-    /// Why Bloodlet thinks this is a `kind`: the proof, in one sentence.
     pub reason: str
     pub last_used: Option<std.time.Timestamp> = .None
-    /// The folder of the project it belongs to.
     pub project: Option<str> = .None
 }
 
-/// One confirmed finding and what to do with it.
 pub struct Step {
     pub finding: Finding
     pub action: Action
 }
 
-/// What the user confirmed. Nothing can make one yet: the confirmation step will add the only
-/// constructor to this file, and `steps` is private so nothing else can.
 pub struct Plan {
     priv steps: Vec<Step>
 }
 
-/// What happened to one step of a plan.
 pub enum Outcome {
     Moved
     Deleted

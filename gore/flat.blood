@@ -1,8 +1,5 @@
-/// The body without shaders. Plain shapes in the film's colours that show the same state: size,
-/// level, focus, and what has been cut.
 namespace bloodlet.gore
 
-/// `hex` with `light` of its brightness left. Darkening keeps it opaque, so nothing shows through.
 fn ink(hex: u32, light: f32, a: f32) -> ui.Color { let c = ui.Color.from_rgb(hex, 1.0)
     ui.Color { r: c.r * light, g: c.g * light, b: c.b * light, a }
 }
@@ -47,7 +44,6 @@ fn Organ.paint_flat<Msg>(o: Organ, mut v: ui.View<Msg>, f: Fit, hush: f32) {
     if level > 0.996 {
         let _ = v.paint_rect(disc(f, at, ink(0xB6261A, light, a), 0.0, ui.Color.clear()))
     } else if level > 0.004 {
-        // Each row spans an equal angle, so rows are thin where the circle turns fastest.
         let turn = std.f32.acos(1.0 - 2.0 * level) / ROWS.to_f32()
         for j in 0..ROWS {
             let k = j.to_f32()

@@ -1,22 +1,16 @@
-/// Rules decide what things on the disk are. They are pure: the scanner does all the reading.
-///
-/// To add one, see `rules/README.md`.
 namespace bloodlet.rules
 
-/// A folder as a rule sees it: its path and what is directly inside.
 pub struct Folder {
     /// Absolute, with no symlinks and no trailing slash.
     pub path: str
     /// The user's home folder, in the same form.
     pub home: str
     pub entries: Vec<bloodlet.Entry>
-    /// When the scan began, the same for every folder in it. Rules are pure, so they read the time here.
     pub now: std.time.Timestamp
 }
 
 pub fn Folder.name(f: Folder) -> str { std.path.file_name(f.path) ?? "" }
 
-/// Where the folder is inside the home folder, such as `Library/Caches`. `.None` outside it.
 pub fn Folder.in_home(f: Folder) -> Option<str> {
     let prefix = "${f.home}/"
     if !f.path.starts_with(prefix) { return .None }
@@ -32,25 +26,17 @@ pub fn Folder.has_folder(f: Folder, name: str) -> bool {
     f.entries.any { e => e.is_dir() && e.name == name }
 }
 
-/// The absolute path of something inside the folder, such as `f.at("Contents/Info.plist")`.
 pub fn Folder.at(f: Folder, inside: str) -> str { std.path.join(f.path, inside) }
 
-/// Everything a scan knows once the walk has ended.
 pub struct Seen {
-    /// The folder that was scanned. Nothing outside it was walked.
     pub root: str
     pub home: str
-    /// When the scan began.
     pub now: std.time.Timestamp
-    /// What this rule's `collect` asked to keep, in the order the walk met it.
     pub items: Vec<Item>
-    /// What earlier rules found.
     pub findings: Vec<bloodlet.Finding>
-    /// What wasn't scanned. When it isn't empty, something may be in use without this rule knowing.
     pub skipped: Vec<bloodlet.scan.Skipped>
 }
 
-/// Something the walk kept for a rule. It can be a symlink, which can't be claimed.
 pub struct Item {
     pub path: str
     pub entry: bloodlet.Entry
@@ -62,28 +48,20 @@ pub struct Item {
     pub claimed: bool
 }
 
-/// Something a rule needs to know and can't look up itself. Paths are absolute.
 pub enum Question {
-    /// What is at this path, without opening it.
     Look(str)
-    /// The text of this small file, up to `bloodlet.MAX_TEXT` bytes.
     Text(str)
-    /// The digest of this file, to compare large files by content. It reads the whole file.
     Digest(str)
-    /// The output of this command. It runs once in a scan, however often it is asked for.
     Run(bloodlet.Query)
 }
 
 @derive(Copy)
 pub enum Reply<T, E> {
-    /// The rule hasn't asked yet.
     NotAsked
-    /// There is no answer, so this proves nothing either way.
     Unknown(E)
     Known(T)
 }
 
-/// What the scanner answered so far.
 pub struct Answers {
     pub looks: Map<str, Reply<bloodlet.Entry, bloodlet.Unread>>
     pub texts: Map<str, Reply<str, bloodlet.Unread>>
@@ -100,7 +78,6 @@ pub fn Answers.text(a: Answers, path: str) -> Reply<str, bloodlet.Unread> { a.te
 pub fn Answers.digest(a: Answers, path: str) -> Reply<bloodlet.Digest, bloodlet.Unread> { a.digests.lookup(path) ?? .NotAsked }
 pub fn Answers.run(a: Answers, query: bloodlet.Query) -> Reply<str, bloodlet.Unrun> { a.runs.lookup(query) ?? .NotAsked }
 
-/// Whether the scanner already answered `q`.
 pub fn Answers.has(a: Answers, q: Question) -> bool {
     match q {
         .Look(path) => !(a.look(path) is .NotAsked),
@@ -110,66 +87,44 @@ pub fn Answers.has(a: Answers, q: Question) -> bool {
     }
 }
 
-/// What a folder rule can claim or keep.
 pub enum Target {
-    /// The folder being judged.
     Folder
-    /// One file or folder directly inside it, by name.
     Inside(str)
 }
 
-/// What a whole-scan rule can claim.
 pub enum Subject {
-    /// The path of an `Item` that `collect` kept. Its size is what the walk measured.
     Kept(str)
-    /// Something only its owner can name, with the size the owner gives.
     Owned { owner: bloodlet.Owner, name: str, allocated: u64 }
 }
 
-/// A rule's statement that `target` is a `kind`.
 pub struct Claim<T> {
     pub kind: bloodlet.Kind
     pub target: T
-    /// The proof, in one sentence. Say what you saw, not what the kind is.
     pub reason: str
-    /// Set it when the proof is incomplete. The finding is then never selected by default. There
-    /// is no way to go the other way and select a `Review` kind.
     pub unsure: bool = false
     pub last_used: Option<std.time.Timestamp> = .None
     pub project: Option<str> = .None
 }
 
 pub enum Verdict<T> {
-    /// Not mine.
     Pass
-    /// Answer these and ask me again. A rule that asks only what it already asked is passed over.
     Ask(Vec<Question>)
-    /// The scanner doesn't judge anything inside what is claimed, so findings never overlap.
     Found(Vec<Claim<T>>)
-    /// This command's output isn't in a form I know. The tool is reported as not scanned.
     NotUnderstood(bloodlet.Query)
 }
 
 pub enum Rule {
-    /// Judges one folder at a time, during the walk. Prefer it: it is simpler.
     Folder {
         name: str
         judge: fn(Folder, Answers) -> Verdict<Target>
     }
-    /// Compares things from the whole scan, after the walk.
     Whole {
         name: str
-        /// Which things in this folder to keep for `judge`. It is asked about every folder, also
-        /// those inside something already found.
         collect: fn(Folder) -> Vec<Target>
         judge: fn(Seen, Answers) -> Verdict<Subject>
     }
 }
 
-/// Every rule, in order. When two claim the same thing, the first wins.
-///
-/// A rule that keeps one of several equal things, such as duplicates, goes last. Otherwise a later
-/// rule could claim the copy it kept.
 pub fn all() -> Vec<Rule> {
     let rules: Vec<Rule> = []
     rules.append_move(bloodlet.rules.derived_data.rules())
@@ -182,17 +137,11 @@ pub fn all() -> Vec<Rule> {
     rules.append_move(bloodlet.rules.mobile.rules())
     rules.append_move(bloodlet.rules.test_browsers.rules())
     rules.append_move(bloodlet.rules.toolchains.rules())
-    // Last: an `.Inside` claim blocks a later rule from claiming the whole folder, such as an abandoned agent worktree.
     rules.append_move(bloodlet.rules.projects.rules())
     rules
 }
 
-/// Whether `path` must never be offered, whatever a rule says about it (safety rule 6).
-///
-/// The scanner drops a claim on a protected path unless its kind has no action, so a report-only
-/// rule can still measure a repository's `.git`.
 pub fn is_protected(path: str, home: str) -> bool {
-    // The home folder and everything above it.
     if path == "/" || path == home || home.starts_with("$path/") { return true }
     for root in ["/System", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/Library/Keychains"] {
         if overlaps(path, root) && !is_at_or_in(path, "/usr/local") { return true }
@@ -206,7 +155,6 @@ pub fn is_protected(path: str, home: str) -> bool {
     false
 }
 
-/// Whether either path holds the other: removing a folder also removes what is protected in it.
 priv fn overlaps(a: str, b: str) -> bool { is_at_or_in(a, b) || is_at_or_in(b, a) }
 
 priv fn is_at_or_in(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }

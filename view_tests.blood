@@ -78,8 +78,6 @@ priv fn biggest(s: Screen) -> u64 {
     99
 }
 
-// ---- Layout ----
-
 priv fn overlaps(a: ui.Rect, b: ui.Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
@@ -105,7 +103,6 @@ test "at their largest, no organ, label, the heart or the bar overlaps another" 
             let o = hang(j)
             assert !overlaps(at, label_box(o, o.r))
             assert !hits_circle(at, o.x, o.y, o.r)
-            // With a panel open everything but the text is smaller.
             let near = (h.x - o.x).abs() * SMALL
             assert near >= NAME_MOST.to_f32() * 7.9 + 20.0 || (h.y - o.y).abs() * SMALL > LABEL_H
         }
@@ -136,8 +133,6 @@ test "the home folder is written as a tilde" {
     assert tilde("/h/a/b", "/h") == "~/a/b"
     assert tilde("/hh/a", "/h") == "/hh/a"
 }
-
-// ---- Behaviour ----
 
 test "a click on an organ with something selectable flips all of it" {
     let s = screen(report(mixed(), []))

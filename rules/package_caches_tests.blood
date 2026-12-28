@@ -28,7 +28,6 @@ priv fn is_pass(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> bool {
     }
 }
 
-/// Written out here on purpose: the test must not read the production table.
 priv fn expected() -> Vec<(str, bloodlet.Kind)> {
     [
         (".npm/_cacache", .NpmCache),

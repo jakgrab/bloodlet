@@ -1,17 +1,11 @@
-/// The only way the rest of Bloodlet looks at a disk while scanning.
-///
-/// `Disk` has no operation that writes, so code that needs only `Disk` can't change anything.
-/// `Disk.Live` reads the Mac. Tests use `Disk.Memory`, on top of `std.sys.MemFs`.
 namespace bloodlet
 
-/// One thing in a folder, described without opening it.
 pub struct Entry {
     pub name: str
     pub kind: std.sys.FileKind
     pub id: std.sys.FileId
     /// Names this file has. Above 1, its blocks are shared with another path.
     pub links: u64 = 1
-    /// The file's length. Not the space it uses.
     pub len: u64 = 0
     /// Bytes of disk blocks, as `du` counts them.
     pub allocated: u64 = 0
@@ -25,17 +19,14 @@ pub struct Entry {
 pub fn Entry.is_dir(e: Entry) -> bool { e.kind is .Dir }
 pub fn Entry.is_file(e: Entry) -> bool { e.kind is .File }
 
-/// Why something was not read.
 @derive(std.Eq, std.Show, Copy)
 pub enum Unread {
     Denied
-    /// It was there when its folder was listed, and is gone or replaced now.
     Changed
     OtherVolume
     InCloud
     Symlink
     NotAFolder
-    /// Its name isn't UTF-8, so no path can name it.
     BadName
     TooLarge
     Failed { errno: i32 }
@@ -58,7 +49,6 @@ pub fn Unread.words(why: Unread) -> str {
 @derive(std.Eq, std.Show, Copy)
 pub struct ReadError { pub why: Unread }
 
-/// Something in a folder that couldn't be described, so its size is unknown.
 pub struct Gap {
     /// Readable, but not always the exact name.
     pub name: str
@@ -85,17 +75,13 @@ pub shareable service Disk {
     fn digest(dir: str, name: str) -> Digest fails { ReadError }
 }
 
-/// The BLAKE3 hash of a file's content. Two files with the same digest hold the same bytes.
 @derive(std.Eq, std.Hash, std.Show, Copy)
 pub struct Digest { pub bytes: [u8; 32] }
 
 pub const MAX_TEXT: u64 = 65_536
 priv const DIGEST_CHUNK: u64 = 1_048_576
 priv const BULK_CHUNK: u64 = 65_536
-/// `SF_DATALESS` in `<sys/stat.h>`.
 priv const SF_DATALESS: u32 = 0x4000_0000
-/// macOS's value, from `<sys/fcntl.h>`. `std` doesn't export one.
-priv const O_NOFOLLOW: i32 = 0x100
 
 priv fn unread_of(errno: i32) -> Unread {
     if errno == std.os.EACCES || errno == std.os.EPERM { return .Denied }
@@ -119,7 +105,6 @@ priv fn entry_of(name: str, st: std.sys.CStat) -> Entry {
     }
 }
 
-/// Opens the folder at `path`, refusing it unless it is still the folder `id`.
 priv fn open_folder(path: str, id: std.sys.FileId) -> std.os.DirFd needs { std.os.Libc } fails { ReadError } {
     let dir = try { std.os.DirFd.open_path_bytes(path, false)? } catch {
         std.os.Errno { code } => fail ReadError { why: unread_of(code) },
@@ -133,7 +118,6 @@ priv fn open_folder(path: str, id: std.sys.FileId) -> std.os.DirFd needs { std.o
     dir
 }
 
-/// Describes the entry `raw_name` with a call of its own, for what a bulk record leaves out.
 priv fn stat_into(dir: std.os.DirFd, raw_name: [u8], mut out: Listing) needs { std.os.Libc } {
     let name = try { std.text.from_utf8_slice(raw_name)? } catch {
         std.Malformed { .. } => {
@@ -149,8 +133,6 @@ priv fn stat_into(dir: std.os.DirFd, raw_name: [u8], mut out: Listing) needs { s
     }
 }
 
-/// Adds every record of one `getattrlistbulk` chunk to `out`.
-///
 /// `walk.list_dir_raw` reads the same records, but drops one it can't decode and hides link
 /// counts. A scan has to report the first and needs the second to match `du`.
 priv fn take_chunk(dir: std.os.DirFd, dev: u64, buf: std.bytes.Bytes, count: u64, mut out: Listing) needs { std.os.Libc } fails { ReadError } {
@@ -190,7 +172,6 @@ priv fn take_chunk(dir: std.os.DirFd, dev: u64, buf: std.bytes.Bytes, count: u64
     }
 }
 
-/// Lists a folder on a volume that can't answer a bulk read, one stat per entry.
 priv fn list_slowly(dir: std.os.DirFd, mut out: Listing) needs { std.os.Libc } fails { std.os.Errno } {
     let buf = std.bytes.Bytes.new()
     let cursor = std.os.DirCursor.new()
@@ -223,7 +204,6 @@ priv fn list_folder(dir: std.os.DirFd, dev: u64) -> Listing needs { std.os.Libc,
     out
 }
 
-/// The real disk.
 pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
     fn look(path: str) -> Entry fails { ReadError } {
         let cwd = std.os.DirFd.from_raw(std.os.AT_FDCWD)
@@ -267,7 +247,6 @@ pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
             let len: u64 = 0
             while chunk.read_from_fd(fd, DIGEST_CHUNK)? > 0 {
                 len += chunk.len()
-                // A file that grows as fast as it is read would never end.
                 if len > found.len { break }
                 hash.update(chunk.view_of())
                 chunk.clear()
@@ -282,14 +261,13 @@ pub layer Disk.Live: Disk needs { std.os.Libc, walk.DarwinBulkSys } {
     }
 }
 
-/// Opens the plain file `name` in the folder at `dir` and describes what was opened.
 priv fn open_file(dir: str, name: str) -> (std.os.Fd, Entry) needs { std.os.Libc } fails { std.os.Errno, ReadError } {
     let parent = std.os.DirFd.open_path_bytes(dir, false)?
     defer std.os.DirFd.close_quiet(move parent)
     let seen = entry_of(name, parent.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW)?)
     if seen.in_cloud { fail ReadError { why: .InCloud } }
     if !seen.is_file() { fail ReadError { why: if seen.kind is .Symlink { .Symlink } else { .Failed { errno: std.os.EINVAL } } } }
-    let fd = parent.open_at_bytes(name, std.os.O_RDONLY | O_NOFOLLOW | std.os.O_NONBLOCK, 0)?
+    let fd = parent.open_at_bytes(name, std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK, 0)?
     errdefer std.os.close_quiet(move fd)
     let opened = entry_of(name, fd.fstat()?)
     if opened.id != seen.id { fail ReadError { why: .Changed } }

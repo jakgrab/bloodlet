@@ -11,7 +11,6 @@ test "protected paths" {
         "/", "/Users", HOME,
         "/System", "/System/Library/Fonts", "/bin/ls", "/sbin", "/usr", "/usr/bin/env", "/usr/locale", "/etc", "/etc/hosts", "/private/etc/hosts",
         "/Library/Keychains", "/Library/Keychains/System.keychain",
-        // Folders that hold a protected one.
         "/Library", "/private", "/Users/x/Library",
         "/Users/x/Library/Keychains", "/Users/x/Library/Mail/V10", "/Users/x/Library/Messages",
         "/Users/x/code/app/.git", "/Users/x/code/app/.git/objects/pack", "/Volumes/Disk/repo/.git",

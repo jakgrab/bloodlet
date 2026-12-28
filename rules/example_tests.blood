@@ -1,7 +1,3 @@
-/// One small rule for each thing a rule can ask for, to copy when you write a real one.
-///
-/// They are here, in a test file, so the compiler checks them but the app never runs them. Real
-/// scans need more care than these. `rules/README.md` says which one to start from.
 namespace bloodlet.rules.example
 
 priv const HOME: str = "/Users/x"
@@ -16,7 +12,6 @@ priv fn write(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError
     std.sys.write_text(path, body)?
 }
 
-/// Each finding as `path, allocated bytes`, largest first.
 priv fn found(r: bloodlet.scan.Report) -> Vec<str> {
     r.findings.map { f => match f.place {
         .Path { path, .. } => "$path, ${f.allocated}",
@@ -63,13 +58,10 @@ priv fn collect_simulators(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.
     out
 }
 
-/// Without a simulator on the disk it never runs `simctl`, so a Mac without Xcode isn't told that
-/// `simctl` is missing.
 priv fn judge_simulators(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     if seen.items.is_empty() { return .Pass }
     match answers.run(.SimulatorDevices) {
         .NotAsked => .Ask([.Run(.SimulatorDevices)]),
-        // The scanner reports the tool as not scanned.
         .Unknown(_) => .Pass,
         .Known(json) => {
             let orphans = try { orphans_in(json)? } catch { std.json.Bad { .. } => return .NotUnderstood(.SimulatorDevices) }
@@ -86,7 +78,6 @@ priv fn judge_simulators(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answ
     }
 }
 
-/// The ID of every simulator that `simctl` calls unavailable.
 priv fn orphans_in(json: str) -> Set<str> fails { std.json.Bad } {
     let out: Set<str> = Set.new()
     let runtimes = std.json.Cursor.new(json).field("devices")?
@@ -143,8 +134,6 @@ test "an answer in another form is reported, not taken for no simulators" {
 
 priv const NODE_VERSIONS: str = ".nvm/versions/node"
 
-/// Keeps every `.nvmrc` as well as every installed version. A `.nvmrc` that is a symlink is kept too,
-/// because it still asks for a version.
 priv fn collect_node(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
     let out: Vec<bloodlet.rules.Target> = []
     if folder.entries.any({ e => e.name == ".nvmrc" }) { out.push(.Inside(".nvmrc")) }
@@ -156,7 +145,6 @@ priv fn collect_node(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target
     out
 }
 
-/// It asks for every `.nvmrc` in one go. Asking for them one by one would use up its rounds.
 priv fn judge_node(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let questions: Vec<bloodlet.rules.Question> = []
     let used: Set<str> = Set.new()
@@ -165,7 +153,6 @@ priv fn judge_node(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -
         match answers.text(item.path) {
             .NotAsked => questions.push(.Text(item.path.clone())),
             .Known(text) => used.insert(text.trim()),
-            // It may ask for any version, so nothing can be called unused.
             .Unknown(_) => return .Pass,
         }
     }
@@ -223,12 +210,10 @@ priv fn collect_large(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Targe
     out
 }
 
-/// Reads only files that share their size with another one, because reading is slow.
 priv fn judge_duplicates(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let sizes: Map<u64, u64> = Map.new()
     let candidates: Vec<bloodlet.rules.Item> = []
     for item in seen.items {
-        // A file with two names is not two copies, and removing one name frees nothing.
         if item.claimed || item.entry.links > 1 { continue }
         sizes.insert(item.entry.len, (sizes.lookup(item.entry.len) ?? 0) + 1)
         candidates.push(item.clone())
