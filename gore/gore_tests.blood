@@ -1,0 +1,67 @@
+namespace bloodlet.gore.tests
+
+fn ran(seconds: f32, pace: bloodlet.gore.Pace) -> bloodlet.gore.Pulse {
+    let p = bloodlet.gore.Pulse {}
+    for _ in 0..(seconds * 60.0).to_u64() { p.advance(1.0 / 60.0, pace) }
+    p
+}
+
+test "the pulse keeps every lane inside its range for ten minutes" {
+    let p = bloodlet.gore.Pulse {}
+    for _ in 0..36000u64 {
+        p.advance(1.0 / 60.0, .Resting)
+        assert p.phase >= 0.0 && p.phase < 1.0
+        assert p.flow >= 0.0 && p.flow < bloodlet.gore.FLOW_LOOP
+        assert p.turn >= 0.0 && p.turn < 1.0
+    }
+}
+test "a still pulse never moves" {
+    let p = bloodlet.gore.Pulse.still()
+    let at = bloodlet.gore.Spot { x: 10.0, y: 20.0, r: 5.0 }
+    let (before, there) = (p, p.sway(at, 3))
+    for _ in 0..600u64 { p.advance(0.016, .Cutting) }
+    assert p.phase == before.phase && p.flow == before.flow && p.turn == before.turn
+    assert p.sway(at, 3).x == there.x && p.sway(at, 3).y == there.y
+}
+test "a long gap moves the blood no further than a short one" {
+    let (short, long) = (bloodlet.gore.Pulse {}, bloodlet.gore.Pulse {})
+    short.advance(0.1, .Resting)
+    long.advance(3600.0, .Resting)
+    assert short.flow == long.flow
+}
+test "the heart slows down while organs are cut" {
+    assert ran(0.5, .Cutting).phase < ran(0.5, .Resting).phase
+}
+fn drips(o: bloodlet.gore.Organ) -> u64 { let n: u64 = 0
+    for j in 0..bloodlet.gore.DRIPS { if bloodlet.gore.drip(o, 0, j) is .Some(_) { n += 1 } }
+    n
+}
+test "drips fall only from an organ that is open, and never from one fading out" {
+    let o = bloodlet.gore.Organ { at: bloodlet.gore.Spot { x: 100.0, y: 100.0, r: 40.0 }, shape: 0, level: 1.0 }
+    assert drips(o) == 0
+    assert drips(bloodlet.gore.Organ { cut: 0.6, ..o }) > 0
+    assert drips(bloodlet.gore.Organ { cut: 1.0, ..o }) == 0
+    assert drips(bloodlet.gore.Organ { cut: 0.6, opacity: 0.5, ..o }) == 0
+}
+
+struct Page { skin: bloodlet.gore.Skin, organs: [bloodlet.gore.Organ; 16] }
+fn page(p: Page, mut v: ui.View<u64>) {
+    v.stack("page", ui.Box.fill()) { mut v =>
+        let body = bloodlet.gore.Body { heart: bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }, pulse: bloodlet.gore.Pulse {} }
+        body.paint(mut v, p.skin, p.organs)
+    }
+}
+/// Rectangles in the busiest frame: every organ open, dripping, part full and focused.
+fn busiest(skin: bloodlet.gore.Skin) -> u64 {
+    let o = bloodlet.gore.Organ { at: bloodlet.gore.Spot { x: 300.0, y: 200.0, r: 90.0 }, shape: 2, level: 0.9, lit: 1.0, cut: 0.6 }
+    let w = ui.Scene.open<u64>(8, 1280.0, 800.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(Page { skin, organs: [o; 16] }, mut sh, ui.OutlineText {}, page)
+    w.slab.v.decl.paints.len()
+}
+test "either skin's busiest frame fits in what a caller reserves" {
+    for skin in [bloodlet.gore.Skin.Wet, bloodlet.gore.Skin.Flat] {
+        let n = busiest(skin)
+        assert n > 32 && n <= bloodlet.gore.marks(16)
+    }
+}

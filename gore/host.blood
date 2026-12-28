@@ -1,0 +1,43 @@
+/// What the body needs from macOS and `pkg/ui` doesn't offer: its shaders registered, and whether
+/// anyone can see the window or has asked for less motion.
+namespace bloodlet.gore
+
+pub extern service Mac {
+    fn register_material(host: u64, slot: u32, source: [u8], entry: [u8]) -> u32 = "blood_mac_register_material"
+    fn class_named(name: std.ffi.CStr) -> u64 = "objc_getClass"
+    fn selector(name: std.ffi.CStr) -> u64 = "sel_registerName"
+    fn send(object: u64, selector: u64) -> u64 = "objc_msgSend"
+}
+
+/// How the body is drawn. `.Flat` is the plain version for a Mac that can't compile the shaders.
+@derive(Copy, Eq, Show)
+pub enum Skin { Wet, Flat }
+
+const ROOM: u32 = 1
+const VESSEL: u32 = 2
+const AORTA: u32 = 3
+const ORGAN: u32 = 4
+const HEART: u32 = 5
+const DRIP: u32 = 6
+
+/// Compiles the body's shaders into material slots 1 to 6 of `sh`. One failure makes the whole body flat.
+pub fn Skin.dress(sh: ui.Window) -> Skin needs { Mac } {
+    let entries: [(u32, str); 6] = [(ROOM, "room_fs"), (VESSEL, "vessel_fs"), (AORTA, "aorta_fs"), (ORGAN, "organ_fs"), (HEART, "heart_fs"), (DRIP, "drip_fs")]
+    for (slot, entry) in entries {
+        if Mac.register_material(sh.host_handle(), slot, std.bytes.of_str(bloodlet.gore.msl.ALL), std.bytes.of_str(entry)) != slot { return .Flat }
+    }
+    .Wet
+}
+
+/// False while every window of the app is covered, minimised, hidden or on another Space, or the display is off.
+pub fn in_sight() -> bool needs { Mac } {
+    let app = Mac.send(Mac.class_named(c"NSApplication"), Mac.selector(c"sharedApplication"))
+    // NSApplicationOcclusionStateVisible
+    Mac.send(app, Mac.selector(c"occlusionState")) & 2 != 0
+}
+
+/// The system's Reduce Motion setting.
+pub fn wants_stillness() -> bool needs { Mac } {
+    let workspace = Mac.send(Mac.class_named(c"NSWorkspace"), Mac.selector(c"sharedWorkspace"))
+    Mac.send(workspace, Mac.selector(c"accessibilityDisplayShouldReduceMotion")) & 0xFF != 0
+}
