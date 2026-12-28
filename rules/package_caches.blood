@@ -66,12 +66,12 @@ priv const PNPM_OWN: [str; 5] = ["files", "index", "projects", "tmp", "dir-clone
 
 pub fn rules() -> Vec<bloodlet.rules.Rule> {
     [
-        bloodlet.rules.Rule { name: "package_caches.places", judge: judge_places },
-        bloodlet.rules.Rule { name: "package_caches.pnpm_store", judge: judge_pnpm_store },
+        bloodlet.rules.Rule.Folder { name: "package_caches.places", judge: judge_places },
+        bloodlet.rules.Rule.Folder { name: "package_caches.pnpm_store", judge: judge_pnpm_store },
     ]
 }
 
-priv fn judge_places(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_places(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     let .Some(at) = folder.in_home() else { return .Pass }
     for place in PLACES {
         if place.path != at { continue }
@@ -86,13 +86,13 @@ priv fn judge_places(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof
                 has
             },
         }
-        return .Found([bloodlet.rules.Claim { kind: place.kind, reason, unsure }])
+        return .Found([bloodlet.rules.Claim { kind: place.kind, target: .Folder, reason, unsure }])
     }
     .Pass
 }
 
 /// A version folder of pnpm's store, such as `v10`. The store has one per version of its layout.
-priv fn judge_pnpm_store(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_pnpm_store(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     let .Some(at) = folder.in_home() else { return .Pass }
     let name = folder.name()
     if at != "$PNPM_STORES/$name" || !is_version(name) { return .Pass }
@@ -101,7 +101,7 @@ priv fn judge_pnpm_store(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.P
     if unknown is .Some(i) {
         reason.push(" It also holds a folder named ${folder.entries[i].name}, and projects and global commands can run straight from such a folder.")
     }
-    .Found([bloodlet.rules.Claim { kind: .PnpmStore, reason, unsure: unknown is .Some(_) }])
+    .Found([bloodlet.rules.Claim { kind: .PnpmStore, target: .Folder, reason, unsure: unknown is .Some(_) }])
 }
 
 /// `v` and one or more digits.

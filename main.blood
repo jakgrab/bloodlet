@@ -1,7 +1,7 @@
 namespace bloodlet
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
-    provide { walk.DarwinBulkSys, Disk.Live } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc } {
+    provide { walk.DarwinBulkSys, Disk.Live, Commands.Live } {
         let outcome = cli.run(std.os.args(), std.sys.Env.var("HOME"))
         try {
             std.sys.Stdio.write_out(outcome.out)?

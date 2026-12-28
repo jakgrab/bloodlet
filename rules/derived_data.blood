@@ -9,23 +9,24 @@ priv const SHARED_CACHES: [str; 4] = ["ModuleCache.noindex", "SDKStatCaches.noin
 
 pub fn rules() -> Vec<bloodlet.rules.Rule> {
     [
-        bloodlet.rules.Rule { name: "derived_data.project", judge: judge_project },
-        bloodlet.rules.Rule { name: "derived_data.shared_caches", judge: judge_shared_caches },
+        bloodlet.rules.Rule.Folder { name: "derived_data.project", judge: judge_project },
+        bloodlet.rules.Rule.Folder { name: "derived_data.shared_caches", judge: judge_shared_caches },
     ]
 }
 
 /// A project folder: `<Name>-` and 28 letters, with an `info.plist` that names the workspace.
 /// Xcode lets people move DerivedData, so the place doesn't matter when the plist is readable.
-priv fn judge_project(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_project(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if !has_project_name(folder.name()) || !folder.has_file("info.plist") { return .Pass }
-    match proof {
-        .NotRead => .Read("info.plist"),
-        .Unreadable => if in_default_place(folder) {
+    let plist = folder.at("info.plist")
+    match answers.text(plist) {
+        .NotAsked => .Ask([.Text(plist)]),
+        .Unknown(_) => if in_default_place(folder) {
             claim("Its name looks like Xcode's and it is in Xcode's DerivedData folder, but its info.plist can't be read", .None, .None, true)
         } else {
             .Pass
         },
-        .Text(text) => match plist_value(text, "WorkspacePath", "string") {
+        .Known(text) => match plist_value(text, "WorkspacePath", "string") {
             .Some(workspace) => claim(
                 "Its info.plist says Xcode made it for $workspace",
                 plist_value(text, "LastAccessedDate", "date").and_then { move d => (try std.time.parse_rfc3339(d)).ok() },
@@ -38,9 +39,9 @@ priv fn judge_project(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof
 }
 
 /// Folders Xcode shares between projects. Where they are is the proof.
-priv fn judge_shared_caches(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_shared_caches(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if folder.in_home() != .Some(DEFAULT_PLACE) { return .Pass }
-    let claims: Vec<bloodlet.rules.Claim> = []
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> = []
     for name in SHARED_CACHES {
         if folder.has_folder(name) {
             claims.push(bloodlet.rules.Claim {
@@ -53,8 +54,8 @@ priv fn judge_shared_caches(folder: bloodlet.rules.Folder, _proof: bloodlet.rule
     if claims.is_empty() { .Pass } else { .Found(claims) }
 }
 
-priv fn claim(move reason: str, last_used: Option<std.time.Timestamp>, move project: Option<str>, unsure: bool) -> bloodlet.rules.Verdict {
-    .Found([bloodlet.rules.Claim { kind: .DerivedData, reason, unsure, last_used, project }])
+priv fn claim(move reason: str, last_used: Option<std.time.Timestamp>, move project: Option<str>, unsure: bool) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    .Found([bloodlet.rules.Claim { kind: .DerivedData, target: .Folder, reason, unsure, last_used, project }])
 }
 
 /// The folder that holds the workspace, if the path says where that is.

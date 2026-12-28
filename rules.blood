@@ -1,4 +1,4 @@
-/// Rules decide what a folder is. They are pure: the scanner does all the reading.
+/// Rules decide what things on the disk are. They are pure: the scanner does all the reading.
 ///
 /// To add one, see `rules/README.md`.
 namespace bloodlet.rules
@@ -32,15 +32,85 @@ pub fn Folder.has_folder(f: Folder, name: str) -> bool {
     f.entries.any { e => e.is_dir() && e.name == name }
 }
 
-/// The one small file a rule asked to read.
-pub enum Proof {
-    /// The rule hasn't asked yet.
-    NotRead
-    /// It was missing, too large, not text, or not readable.
-    Unreadable
-    Text(str)
+/// The absolute path of something inside the folder, such as `f.at("Contents/Info.plist")`.
+pub fn Folder.at(f: Folder, inside: str) -> str { std.path.join(f.path, inside) }
+
+/// Everything a scan knows once the walk has ended.
+pub struct Seen {
+    /// The folder that was scanned. Nothing outside it was walked.
+    pub root: str
+    pub home: str
+    /// When the scan began.
+    pub now: std.time.Timestamp
+    /// What this rule's `collect` asked to keep, in the order the walk met it.
+    pub items: Vec<Item>
+    /// What earlier rules found.
+    pub findings: Vec<bloodlet.Finding>
+    /// What wasn't scanned. When it isn't empty, something may be in use without this rule knowing.
+    pub skipped: Vec<bloodlet.scan.Skipped>
 }
 
+/// Something the walk kept for a rule. It can be a symlink, which can't be claimed.
+pub struct Item {
+    pub path: str
+    pub entry: bloodlet.Entry
+    /// Bytes of disk blocks. For a folder, of everything in it.
+    pub allocated: u64
+    /// Things inside that weren't read. Above 0, `allocated` is a minimum.
+    pub unread: u64
+    /// Whether it is, or is inside, something already found. A claim on it is dropped.
+    pub claimed: bool
+}
+
+/// Something a rule needs to know and can't look up itself. Paths are absolute.
+pub enum Question {
+    /// What is at this path, without opening it.
+    Look(str)
+    /// The text of this small file, up to `bloodlet.MAX_TEXT` bytes.
+    Text(str)
+    /// The digest of this file, to compare large files by content. It reads the whole file.
+    Digest(str)
+    /// The output of this command. It runs once in a scan, however often it is asked for.
+    Run(bloodlet.Query)
+}
+
+@derive(Copy)
+pub enum Reply<T, E> {
+    /// The rule hasn't asked yet.
+    NotAsked
+    /// There is no answer, so this proves nothing either way.
+    Unknown(E)
+    Known(T)
+}
+
+/// What the scanner answered so far.
+pub struct Answers {
+    pub looks: Map<str, Reply<bloodlet.Entry, bloodlet.Unread>>
+    pub texts: Map<str, Reply<str, bloodlet.Unread>>
+    pub digests: Map<str, Reply<bloodlet.Digest, bloodlet.Unread>>
+    pub runs: Map<bloodlet.Query, Reply<str, bloodlet.Unrun>>
+}
+
+pub fn Answers.new() -> Answers {
+    Answers { looks: Map.new(), texts: Map.new(), digests: Map.new(), runs: Map.new() }
+}
+
+pub fn Answers.look(a: Answers, path: str) -> Reply<bloodlet.Entry, bloodlet.Unread> { a.looks.lookup(path) ?? .NotAsked }
+pub fn Answers.text(a: Answers, path: str) -> Reply<str, bloodlet.Unread> { a.texts.lookup(path) ?? .NotAsked }
+pub fn Answers.digest(a: Answers, path: str) -> Reply<bloodlet.Digest, bloodlet.Unread> { a.digests.lookup(path) ?? .NotAsked }
+pub fn Answers.run(a: Answers, query: bloodlet.Query) -> Reply<str, bloodlet.Unrun> { a.runs.lookup(query) ?? .NotAsked }
+
+/// Whether the scanner already answered `q`.
+pub fn Answers.has(a: Answers, q: Question) -> bool {
+    match q {
+        .Look(path) => !(a.look(path) is .NotAsked),
+        .Text(path) => !(a.text(path) is .NotAsked),
+        .Digest(path) => !(a.digest(path) is .NotAsked),
+        .Run(query) => !(a.run(query) is .NotAsked),
+    }
+}
+
+/// What a folder rule can claim or keep.
 pub enum Target {
     /// The folder being judged.
     Folder
@@ -48,10 +118,18 @@ pub enum Target {
     Inside(str)
 }
 
+/// What a whole-scan rule can claim.
+pub enum Subject {
+    /// The path of an `Item` that `collect` kept. Its size is what the walk measured.
+    Kept(str)
+    /// Something only its owner can name, with the size the owner gives.
+    Owned { owner: bloodlet.Owner, name: str, allocated: u64 }
+}
+
 /// A rule's statement that `target` is a `kind`.
-pub struct Claim {
+pub struct Claim<T> {
     pub kind: bloodlet.Kind
-    pub target: Target = .Folder
+    pub target: T
     /// The proof, in one sentence. Say what you saw, not what the kind is.
     pub reason: str
     /// Set it when the proof is incomplete. The finding is then never selected by default. There
@@ -61,21 +139,37 @@ pub struct Claim {
     pub project: Option<str> = .None
 }
 
-pub enum Verdict {
+pub enum Verdict<T> {
     /// Not mine.
     Pass
-    /// Read this file, directly inside the folder, and ask me again. Works once per folder.
-    Read(str)
+    /// Answer these and ask me again. A rule that asks only what it already asked is passed over.
+    Ask(Vec<Question>)
     /// The scanner doesn't judge anything inside what is claimed, so findings never overlap.
-    Found(Vec<Claim>)
+    Found(Vec<Claim<T>>)
+    /// This command's output isn't in a form I know. The tool is reported as not scanned.
+    NotUnderstood(bloodlet.Query)
 }
 
-pub struct Rule {
-    pub name: str
-    pub judge: fn(Folder, Proof) -> Verdict
+pub enum Rule {
+    /// Judges one folder at a time, during the walk. Prefer it: it is simpler.
+    Folder {
+        name: str
+        judge: fn(Folder, Answers) -> Verdict<Target>
+    }
+    /// Compares things from the whole scan, after the walk.
+    Whole {
+        name: str
+        /// Which things in this folder to keep for `judge`. It is asked about every folder, also
+        /// those inside something already found.
+        collect: fn(Folder) -> Vec<Target>
+        judge: fn(Seen, Answers) -> Verdict<Subject>
+    }
 }
 
 /// Every rule, in order. When two claim the same thing, the first wins.
+///
+/// A rule that keeps one of several equal things, such as duplicates, goes last. Otherwise a later
+/// rule could claim the copy it kept.
 pub fn all() -> Vec<Rule> {
     let rules: Vec<Rule> = []
     rules.append_move(bloodlet.rules.derived_data.rules())

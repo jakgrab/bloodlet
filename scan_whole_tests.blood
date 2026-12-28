@@ -1,0 +1,292 @@
+/// What the scanner does for rules that look at the whole scan, and for questions beyond one folder.
+namespace bloodlet.scan
+
+priv bundle Mem = { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools }
+
+priv fn whole(collect: fn(bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target>, judge: fn(bloodlet.rules.Seen, bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject>) -> bloodlet.rules.Rule {
+    .Whole { name: "whole", collect, judge }
+}
+
+priv fn kept(kind: bloodlet.Kind, path: str, reason: str) -> bloodlet.rules.Claim<bloodlet.rules.Subject> {
+    bloodlet.rules.Claim { kind, target: .Kept(path.clone()), reason: reason.clone() }
+}
+
+priv fn keep_nothing(_f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> { [] }
+
+/// Keeps each folder itself and everything in it, so every folder is kept twice.
+priv fn keep_all(f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
+    let out: Vec<bloodlet.rules.Target> = [.Folder]
+    for e in f.entries { out.push(.Inside(e.name.clone())) }
+    out
+}
+
+/// Claims every kept item as a report of what the rule saw.
+priv fn describe(seen: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
+    for i in seen.items {
+        claims.push(bloodlet.rules.Claim {
+            kind: .DockerVolume, reason: "",
+            target: .Owned { owner: .Docker, name: "${i.path} ${i.allocated} ${i.unread} ${i.claimed}", allocated: 0 },
+        })
+    }
+    .Found(claims)
+}
+
+priv fn names(r: Report) -> Vec<str> {
+    let out = r.findings.map { f => path_of(f) }
+    out.sort()
+    out
+}
+
+test "every kept thing is measured once, however they nest" {
+    provide { Mem } {
+        file("/r/a/b/x", 4096)?
+        file("/r/a/y", 8192)?
+        file("/r/z", 1)?
+        std.sys.Fs.symlink("/r/z", "/r/link")?
+        let r = scan_with("/r", HOME, [whole(keep_all, describe)])?
+        assert names(r) == [
+            "/r 16384 0 false", "/r/a 12288 0 false", "/r/a/b 4096 0 false",
+            "/r/a/b/x 4096 0 false", "/r/a/y 8192 0 false", "/r/link 0 0 false", "/r/z 4096 0 false",
+        ]
+        assert r.total == 16384
+    }
+}
+
+test "keeping things changes neither the total nor the findings of other rules" {
+    provide { Mem } {
+        xcode_tree()?
+        let plain = scan(HOME, HOME)?
+        let rules = bloodlet.rules.all()
+        rules.push(whole(keep_all, pass_whole))
+        let r = scan_with(HOME, HOME, rules)?
+        assert r.total == plain.total
+        assert names(r) == names(plain)
+        assert r.findings.map({ f => f.allocated }) == plain.findings.map({ f => f.allocated })
+    }
+}
+
+priv fn pass_whole(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> { .Pass }
+
+test "things inside a finding are kept too, and say so" {
+    provide { Mem } {
+        file("/r/victim/d/x", 4096)?
+        let r = scan_with("/r", HOME, [rule("a", victim_as_cache), whole(keep_all, describe)])?
+        assert names(r) == [
+            "/r 4096 0 false", "/r/victim", "/r/victim 4096 0 true", "/r/victim/d 4096 0 true", "/r/victim/d/x 4096 0 true",
+        ]
+    }
+}
+
+test "what wasn't read counts against each kept thing around it" {
+    provide { Mem, bloodlet.Disk.Flaky } {
+        file("/r/a/denied/x", 4096)?
+        let r = scan_with("/r", HOME, [whole(keep_all, describe)])?
+        assert names(r) == ["/r 0 1 false", "/r/a 0 1 false", "/r/a/denied 0 1 false"]
+    }
+}
+
+priv fn claim_x_then_victim(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.OldLog, "/r/victim/x", "file"), kept(.AppCache, "/r/victim", "whole"), kept(.OldLog, "/r/victim/y", "late"), kept(.AppCache, "/r/victim", "again")])
+}
+
+priv fn report_victim(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.DuplicateClone, "/r/victim", "report only")])
+}
+
+test "a larger claim replaces what is inside it, and nothing inside it can be claimed later" {
+    provide { Mem } {
+        file("/r/victim/x", 1)?
+        file("/r/victim/y", 1)?
+        file("/r/victim/box/a", 1)?
+        let r = scan_with("/r", HOME, [rule("a", box_a), whole(keep_all, claim_x_then_victim)])?
+        assert reasons(r) == ["whole"]
+        assert r.findings[0].allocated == 3 * 4096
+    }
+}
+
+test "a report-only claim never replaces something that can be removed" {
+    provide { Mem } {
+        file("/r/victim/box/a", 1)?
+        let r = scan_with("/r", HOME, [rule("a", box_a), whole(keep_all, report_victim)])?
+        assert reasons(r) == ["a"]
+        let alone = scan_with("/r", HOME, [whole(keep_all, report_victim)])?
+        assert reasons(alone) == ["report only"]
+    }
+}
+
+priv fn claim_p(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.AppCache, "/home/x/p", "whole")])
+}
+
+priv fn arch_as_archive(f: bloodlet.rules.Folder, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if f.name() == "arch" { .Found([claim(.XcodeArchive, .Folder, "archive")]) } else { .Pass }
+}
+
+test "a larger claim is never selected when it replaces something to review" {
+    provide { Mem } {
+        file("/home/x/p/arch/x", 1)?
+        let r = scan_with(HOME, HOME, [rule("a", arch_as_archive), whole(keep_all, claim_p)])?
+        assert reasons(r) == ["whole"]
+        assert r.findings[0].class == .Review
+    }
+}
+
+test "a larger claim is dropped when a repository's .git was found inside it" {
+    provide { Mem } {
+        file("/home/x/p/.git/config", 1)?
+        let r = scan_with(HOME, HOME, [rule("g", git_report_only), whole(keep_all, claim_p)])?
+        assert reasons(r) == ["git"]
+    }
+}
+
+priv fn claim_far(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.AppCache, "/r/mnt", "mnt"), kept(.AppCache, "/r/other_dev", "dev"), kept(.AppCache, "/r/link", "link")])
+}
+
+priv fn claim_far_inside(f: bloodlet.rules.Folder, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if f.path == "/r" { .Found([claim(.AppCache, .Inside("mnt"), "mnt"), claim(.AppCache, .Inside("other_dev"), "dev")]) } else { .Pass }
+}
+
+test "a symlink or a folder on another volume is never a finding" {
+    provide { Mem, bloodlet.Disk.Flaky } {
+        file("/r/mnt/x", 1)?
+        file("/r/other_dev/x", 1)?
+        std.sys.Fs.symlink("/r/mnt", "/r/link")?
+        assert scan_with("/r", HOME, [whole(keep_all, claim_far)])?.findings.is_empty()
+        assert scan_with("/r", HOME, [rule("x", claim_far_inside)])?.findings.is_empty()
+    }
+}
+
+priv fn claim_odd(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([
+        kept(.AppCache, "/home/x", "home"), kept(.AppCache, "/home/x/p/.git", "git"), kept(.AppCache, "/home/x/missing", "missing"),
+        bloodlet.rules.Claim { kind: .DerivedData, target: .Kept("/home/x/ok"), reason: "ok", unsure: true },
+        bloodlet.rules.Claim { kind: .DockerVolume, target: .Owned { owner: .Docker, name: "db", allocated: 9 }, reason: "volume" },
+        bloodlet.rules.Claim { kind: .DockerVolume, target: .Owned { owner: .Docker, name: "db", allocated: 9 }, reason: "again" },
+        bloodlet.rules.Claim { kind: .DockerImage, target: .Owned { owner: .Docker, name: "db", allocated: 5 }, reason: "image" },
+    ])
+}
+
+test "a claim after the walk keeps the safety rules" {
+    provide { Mem } {
+        file("/home/x/ok", 1)?
+        file("/home/x/p/.git/config", 1)?
+        let r = scan_with(HOME, HOME, [whole(keep_all, claim_odd)])?
+        assert reasons(r) == ["ok", "volume", "image"]
+        assert r.findings[0].class == .Review
+        assert r.findings[0].place == .Path { path: "/home/x/ok", id: bloodlet.Disk.look("/home/x/ok")?.id }
+        assert r.findings[1].place == .Owned { owner: .Docker, name: "db" }
+        assert r.findings[1].allocated == 9
+        assert r.total == 8192
+    }
+}
+
+test "a claim on something the rule didn't keep is dropped" {
+    provide { Mem } {
+        file("/r/victim/x", 1)?
+        assert scan_with("/r", HOME, [whole(keep_all, pass_whole), whole(keep_nothing, report_victim)])?.findings.is_empty()
+    }
+}
+
+priv fn count_findings(s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([bloodlet.rules.Claim {
+        kind: .DockerVolume, target: .Owned { owner: .Docker, name: "v${s.findings.len()}", allocated: 0 }, reason: "saw ${s.findings.len()} in ${s.root}",
+    }])
+}
+
+test "a whole-scan rule sees what earlier rules found" {
+    provide { Mem } {
+        file("/r/victim/x", 1)?
+        let r = scan_with("/r", HOME, [whole(keep_nothing, count_findings), rule("a", victim_as_cache), whole(keep_nothing, count_findings)])?
+        assert reasons(r) == ["first", "saw 1 in /r", "saw 2 in /r"]
+    }
+}
+
+/// Reports the answer to each question about a few paths.
+priv fn ask_around(_s: bloodlet.rules.Seen, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    let paths = ["/other/f", "/other/link", "/link/f", "/other/cloud/f", "/other/missing", "other/f", "/other", "/other/big", "/other/other_dev"]
+    if a.text(paths[0]) is .NotAsked {
+        let questions: Vec<bloodlet.rules.Question> = []
+        for p in paths {
+            questions.push(.Text(p.clone()))
+            questions.push(.Digest(p.clone()))
+            questions.push(.Look(p.clone()))
+        }
+        return .Ask(questions)
+    }
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
+    for p in paths {
+        let t = match a.text(p) { .Known(t) => "text $t", .Unknown(why) => why.words(), .NotAsked => "not asked" }
+        let d = match a.digest(p) { .Known(d) => if d.bytes == std.hash.blake3("hi") { "hi" } else { "other" }, .Unknown(why) => why.words(), .NotAsked => "not asked" }
+        let l = match a.look(p) { .Known(e) => if e.is_dir() { "folder" } else if e.is_file() { "file" } else { "link" }, .Unknown(why) => why.words(), .NotAsked => "not asked" }
+        claims.push(bloodlet.rules.Claim { kind: .DockerVolume, target: .Owned { owner: .Docker, name: p.clone(), allocated: 0 }, reason: "$t, $d, $l" })
+    }
+    .Found(claims)
+}
+
+priv fn reason_for(r: Report, name: str) -> str {
+    for f in r.findings {
+        if path_of(f) == name { return f.reason.clone() }
+    }
+    "no finding"
+}
+
+test "a rule can read files outside the scanned folder, but never through a symlink, from iCloud or on another volume" {
+    provide { Mem, bloodlet.Disk.Flaky } {
+        file("/r/x", 1)?
+        text("/other/f", "hi")?
+        text("/other/cloud/f", "hi")?
+        file("/other/big", bloodlet.MAX_TEXT + 1)?
+        text("/other/other_dev", "hi")?
+        std.sys.Fs.symlink("/other/f", "/other/link")?
+        std.sys.Fs.symlink("/other", "/link")?
+        let r = scan_with("/r", HOME, [whole(keep_nothing, ask_around)])?
+        let symlink = "a symlink, which Bloodlet never follows"
+        assert reason_for(r, "/other/f") == "text hi, hi, file"
+        assert reason_for(r, "/other/link") == "$symlink, $symlink, link"
+        assert reason_for(r, "/link/f") == "$symlink, $symlink, $symlink"
+        assert reason_for(r, "/other/cloud/f") == "only in iCloud, only in iCloud, only in iCloud"
+        assert reason_for(r, "/other/missing").ends_with("changed or disappeared during the scan")
+        assert reason_for(r, "other/f") == "system error 22, system error 22, system error 22"
+        assert reason_for(r, "/other").ends_with(", folder")
+        assert reason_for(r, "/other/big") == "too large, other, file"
+        assert reason_for(r, "/other/other_dev") == "on another volume, on another volume, on another volume"
+        assert r.skipped.is_empty()
+    }
+}
+
+priv fn ask_simctl(_s: bloodlet.rules.Seen, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    if a.run(.SimulatorDevices) is .NotAsked { .Ask([.Run(.SimulatorDevices), .Run(.SimulatorDevices)]) } else { .Pass }
+}
+
+priv fn ask_simctl_per_folder(_f: bloodlet.rules.Folder, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if a.run(.SimulatorDevices) is .NotAsked { .Ask([.Run(.SimulatorDevices)]) } else { .Pass }
+}
+
+test "a command that fails is reported once, however many rules and folders ask for it" {
+    for why in [bloodlet.Unrun.Missing, .TimedOut, .Exited { code: 72 }] {
+        let answers: Map<bloodlet.Query, Result<str, bloodlet.Unrun>> = Map.new()
+        answers.insert(.SimulatorDevices, .Err(why))
+        provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.Fake(move answers) } {
+            file("/r/a/b/x", 1)?
+            let r = scan_with("/r", HOME, [rule("f", ask_simctl_per_folder), whole(keep_nothing, ask_simctl), whole(keep_nothing, ask_simctl)])?
+            assert r.skipped == [.Tool { tool: "simctl", why }]
+            assert r.total == 4096
+        }
+    }
+}
+
+/// Each round asks about a path it hasn't asked about, forever.
+priv fn never_done(_s: bloodlet.rules.Seen, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    let path = "/r/x"
+    while !(a.look(path) is .NotAsked) { path.push("x") }
+    .Ask([.Look(path)])
+}
+
+test "a rule that never stops asking is passed over" {
+    provide { Mem } {
+        file("/r/x", 1)?
+        assert scan_with("/r", HOME, [whole(keep_nothing, never_done)])?.findings.is_empty()
+    }
+}

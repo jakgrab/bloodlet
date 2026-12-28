@@ -47,15 +47,15 @@ priv enum Place {
 
 pub fn rules() -> Vec<bloodlet.rules.Rule> {
     [
-        bloodlet.rules.Rule { name: "projects.beside", judge: judge_beside },
-        bloodlet.rules.Rule { name: "projects.next", judge: judge_next },
-        bloodlet.rules.Rule { name: "projects.python_env", judge: judge_python_env },
+        bloodlet.rules.Rule.Folder { name: "projects.beside", judge: judge_beside },
+        bloodlet.rules.Rule.Folder { name: "projects.next", judge: judge_next },
+        bloodlet.rules.Rule.Folder { name: "projects.python_env", judge: judge_python_env },
     ]
 }
 
 /// A folder whose name and a file beside it say which tool made it.
-priv fn judge_beside(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
-    let claims: Vec<bloodlet.rules.Claim> = []
+priv fn judge_beside(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> = []
     for e in folder.entries {
         if !e.is_dir() { continue }
         for row in ROWS {
@@ -71,14 +71,15 @@ priv fn judge_beside(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof
 }
 
 /// `.next` beside a `package.json` that lists `next`.
-priv fn judge_next(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_next(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if !folder.has_folder(".next") || !folder.has_file("package.json") { return .Pass }
     let place = place_of(folder)
     if place is .NotAProject { return .Pass }
-    match proof {
-        .NotRead => .Read("package.json"),
-        .Unreadable => .Pass,
-        .Text(text) => if lists_next(text) {
+    let manifest = folder.at("package.json")
+    match answers.text(manifest) {
+        .NotAsked => .Ask([.Text(manifest)]),
+        .Unknown(_) => .Pass,
+        .Known(text) => if lists_next(text) {
             .Found([claim(folder, .NextBuild, ".next", "named .next and is beside a package.json that lists next", place)])
         } else {
             .Pass
@@ -88,15 +89,17 @@ priv fn judge_next(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof) -
 
 /// Any folder that holds the `pyvenv.cfg` Python writes into every environment. It is a guess
 /// because nothing says the project is beside it.
-priv fn judge_python_env(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+priv fn judge_python_env(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if !folder.has_file("pyvenv.cfg") || !(place_of(folder) is .Plain) { return .Pass }
-    match proof {
-        .NotRead => .Read("pyvenv.cfg"),
-        .Unreadable => .Pass,
-        .Text(text) => if has_home_line(text) {
+    let config = folder.at("pyvenv.cfg")
+    match answers.text(config) {
+        .NotAsked => .Ask([.Text(config)]),
+        .Unknown(_) => .Pass,
+        .Known(text) => if has_home_line(text) {
             let project = (try std.path.parent(folder.path)).ok()
             .Found([bloodlet.rules.Claim {
                 kind: .PythonEnv,
+                target: .Folder,
                 reason: "It holds a pyvenv.cfg with a home line, which Python writes into every virtual environment",
                 unsure: true,
                 project,
@@ -108,7 +111,7 @@ priv fn judge_python_env(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Pr
 }
 
 /// A claim on `name` inside the project folder.
-priv fn claim(folder: bloodlet.rules.Folder, kind: bloodlet.Kind, name: str, seen: str, place: Place) -> bloodlet.rules.Claim {
+priv fn claim(folder: bloodlet.rules.Folder, kind: bloodlet.Kind, name: str, seen: str, place: Place) -> bloodlet.rules.Claim<bloodlet.rules.Target> {
     let managed = place is .AppManaged
     bloodlet.rules.Claim {
         kind,

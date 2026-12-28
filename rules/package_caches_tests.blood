@@ -14,14 +14,14 @@ priv fn in_home(rel: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rules.F
     folder_at("$HOME/$rel", entries)
 }
 
-priv fn claims_of(v: bloodlet.rules.Verdict) -> Vec<bloodlet.rules.Claim> {
+priv fn claims_of(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> {
     match v {
         .Found(claims) => claims.clone(),
         _ => [],
     }
 }
 
-priv fn is_pass(v: bloodlet.rules.Verdict) -> bool {
+priv fn is_pass(v: bloodlet.rules.Verdict<bloodlet.rules.Target>) -> bool {
     match v {
         .Pass => true,
         _ => false,
@@ -52,8 +52,8 @@ priv fn expected() -> Vec<(str, bloodlet.Kind)> {
     ]
 }
 
-priv fn judged_places(f: bloodlet.rules.Folder) -> bloodlet.rules.Verdict {
-    judge_places(f, .NotRead)
+priv fn judged_places(f: bloodlet.rules.Folder) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    judge_places(f, bloodlet.rules.Answers.new())
 }
 
 test "every place is claimed with its kind, and the claim names the path" {
@@ -91,7 +91,7 @@ test "the folders around the places are not claimed" {
     ]
     for rel in around {
         assert is_pass(judged_places(in_home(rel, [])))
-        assert is_pass(judge_pnpm_store(in_home(rel, []), .NotRead))
+        assert is_pass(judge_pnpm_store(in_home(rel, []), bloodlet.rules.Answers.new()))
     }
     assert is_pass(judged_places(folder_at(HOME, [])))
     assert is_pass(judged_places(folder_at("/", [])))
@@ -128,7 +128,7 @@ test "Bun is unsure only with a links folder" {
 
 test "a pnpm version folder is claimed by its place and name" {
     for v in ["v3", "v10", "v11", "v0", "v123"] {
-        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/$v", []), .NotRead))
+        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/$v", []), bloodlet.rules.Answers.new()))
         assert claims.len() == 1
         assert claims[0].kind == .PnpmStore
         assert claims[0].reason.contains("~/Library/pnpm/store/$v,")
@@ -141,16 +141,16 @@ test "other names and places are not a pnpm store" {
         "Library/pnpm/store/v1/files", "Library/pnpm/store/v11/files", "Library/pnpm/v11", "Library/pnpm/store",
         "code/Library/pnpm/store/v11", "v11", ".local/share/pnpm/store/v11", "Library/pnpm/global/v11",
     ] {
-        assert is_pass(judge_pnpm_store(in_home(rel, []), .NotRead))
+        assert is_pass(judge_pnpm_store(in_home(rel, []), bloodlet.rules.Answers.new()))
     }
     for path in ["/Users/y/Library/pnpm/store/v11", "/Volumes/Disk/Library/pnpm/store/v11"] {
-        assert is_pass(judge_pnpm_store(folder_at(path, []), .NotRead))
+        assert is_pass(judge_pnpm_store(folder_at(path, []), bloodlet.rules.Answers.new()))
     }
 }
 
 test "a plain pnpm store is sure and warns about hard links" {
     let own: Vec<bloodlet.Entry> = [item("files", .Dir), item("index", .Dir), item("projects", .Dir), item("tmp", .Dir), item("dir-clone-cache", .Dir)]
-    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v10", own), .NotRead))
+    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v10", own), bloodlet.rules.Answers.new()))
     assert !claims[0].unsure
     assert claims[0].reason.contains("can free less than its size, because projects share its files through hard links")
     assert !claims[0].reason.contains("run straight from")
@@ -159,7 +159,7 @@ test "a plain pnpm store is sure and warns about hard links" {
 test "a pnpm store with a folder pnpm does not own is unsure and still warns about hard links" {
     for name in ["links", "something-new"] {
         let entries: Vec<bloodlet.Entry> = [item("files", .Dir), item(name, .Dir)]
-        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), .NotRead))
+        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), bloodlet.rules.Answers.new()))
         assert claims[0].unsure
         assert claims[0].kind == .PnpmStore
         assert claims[0].reason.contains("can free less than its size, because projects share its files through hard links")
@@ -169,12 +169,12 @@ test "a pnpm store with a folder pnpm does not own is unsure and still warns abo
 
 test "loose files and symlinks in a pnpm store do not make it unsure" {
     let entries: Vec<bloodlet.Entry> = [item("files", .Dir), item("links", .File), item("notes", .File), item("shortcut", .Symlink)]
-    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), .NotRead))
+    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), bloodlet.rules.Answers.new()))
     assert !claims[0].unsure
 }
 
 test "the rules are in the order the scanner shows a folder to them" {
-    let names = rules().map { r => r.name.clone() }
+    let names = rules().map { r => match r { .Folder { name, .. } | .Whole { name, .. } => name.clone() } }
     assert names == ["package_caches.places", "package_caches.pnpm_store"]
 }
 
@@ -194,7 +194,7 @@ priv fn finding_path(f: bloodlet.Finding) -> str {
 }
 
 test "a scan finds exactly the caches and leaves settings and installed commands alone" {
-    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         for (path, _kind) in expected() { file("$path/data")? }
         file("Library/pnpm/store/v11/files/ab/cd")?
         for beside in [
