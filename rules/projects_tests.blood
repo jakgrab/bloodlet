@@ -1,0 +1,491 @@
+namespace bloodlet.rules.projects
+
+priv const HOME: str = "/Users/x"
+priv const PROJECT: str = "/Users/x/dev/app"
+priv const NEXT_JSON: str = "{\"name\": \"site\", \"scripts\": {\"dev\": \"next dev\"}, \"dependencies\": {\"react\": \"18\", \"next\": \"14\"}}"
+
+priv fn item(name: str, kind: std.sys.FileKind) -> bloodlet.Entry {
+    bloodlet.Entry { name: name.clone(), kind, id: std.sys.FileId { dev: 1, low: 1 }, modified: std.time.Timestamp { ns: 0 } }
+}
+
+priv fn folder_at(path: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rules.Folder {
+    bloodlet.rules.Folder { path: path.clone(), home: HOME, entries, now: std.time.Timestamp { ns: 0 } }
+}
+
+/// A project folder with `proof` as a plain file and `name` as a folder.
+priv fn project_with(path: str, name: str, proof: str) -> bloodlet.rules.Folder {
+    folder_at(path, [item(proof, .File), item(name, .Dir)])
+}
+
+priv fn claims_of(v: bloodlet.rules.Verdict) -> Vec<bloodlet.rules.Claim> {
+    match v {
+        .Found(claims) => claims.clone(),
+        _ => [],
+    }
+}
+
+priv fn is_pass(v: bloodlet.rules.Verdict) -> bool {
+    match v {
+        .Pass => true,
+        _ => false,
+    }
+}
+
+priv fn reads(v: bloodlet.rules.Verdict, file: str) -> bool {
+    match v {
+        .Read(name) => name == file,
+        _ => false,
+    }
+}
+
+priv fn inside(c: bloodlet.rules.Claim, want: str) -> bool {
+    match c.target {
+        .Inside(name) => name == want,
+        _ => false,
+    }
+}
+
+priv fn beside(f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Claim> {
+    claims_of(judge_beside(f, .NotRead))
+}
+
+priv fn next_in(f: bloodlet.rules.Folder, text: str) -> bloodlet.rules.Verdict {
+    judge_next(f, .Text(text.clone()))
+}
+
+priv fn env_in(f: bloodlet.rules.Folder, text: str) -> bloodlet.rules.Verdict {
+    judge_python_env(f, .Text(text.clone()))
+}
+
+priv struct Case {
+    folder: str
+    proof: str
+    kind: bloodlet.Kind
+}
+
+priv fn cases() -> Vec<Case> {
+    [
+        Case { folder: "node_modules", proof: "package.json", kind: .NodeModules },
+        Case { folder: "target", proof: "Cargo.toml", kind: .RustTarget },
+        Case { folder: "target", proof: "pom.xml", kind: .BuildFolder },
+        Case { folder: "build", proof: "build.gradle", kind: .BuildFolder },
+        Case { folder: "build", proof: "build.gradle.kts", kind: .BuildFolder },
+        Case { folder: "build", proof: "pubspec.yaml", kind: .BuildFolder },
+        Case { folder: ".gradle", proof: "build.gradle", kind: .GradleProjectCache },
+        Case { folder: ".gradle", proof: "build.gradle.kts", kind: .GradleProjectCache },
+        Case { folder: ".gradle", proof: "settings.gradle", kind: .GradleProjectCache },
+        Case { folder: ".gradle", proof: "settings.gradle.kts", kind: .GradleProjectCache },
+        Case { folder: "Pods", proof: "Podfile", kind: .Pods },
+        Case { folder: ".dart_tool", proof: "pubspec.yaml", kind: .DartTool },
+        Case { folder: ".venv", proof: "pyproject.toml", kind: .PythonEnv },
+        Case { folder: ".venv", proof: "requirements.txt", kind: .PythonEnv },
+        Case { folder: ".venv", proof: "Pipfile", kind: .PythonEnv },
+        Case { folder: ".venv", proof: "setup.py", kind: .PythonEnv },
+        Case { folder: "venv", proof: "pyproject.toml", kind: .PythonEnv },
+        Case { folder: "venv", proof: "requirements.txt", kind: .PythonEnv },
+        Case { folder: "venv", proof: "Pipfile", kind: .PythonEnv },
+        Case { folder: "venv", proof: "setup.py", kind: .PythonEnv },
+    ]
+}
+
+test "every folder in the table is claimed beside its proof file, and the claim says what was seen" {
+    for c in cases() {
+        let claims = beside(project_with(PROJECT, c.folder, c.proof))
+        assert claims.len() == 1
+        assert claims[0].kind == c.kind
+        assert inside(claims[0], c.folder)
+        assert claims[0].reason == "It is named ${c.folder} and is beside ${c.proof}"
+        assert !claims[0].unsure
+        assert claims[0].project == .Some(PROJECT)
+        assert claims[0].last_used == .None
+    }
+}
+
+test "the table has no row that the test table lacks" {
+    assert ROWS.len() == cases().len()
+}
+
+test "a project with several tools gets several claims" {
+    let f = folder_at(PROJECT, [
+        item("package.json", .File), item("node_modules", .Dir),
+        item("Cargo.toml", .File), item("target", .Dir),
+        item("Podfile", .File), item("Pods", .Dir),
+        item("src", .Dir),
+    ])
+    let claims = beside(f)
+    assert claims.len() == 3
+    assert claims[0].kind == .NodeModules
+    assert claims[1].kind == .RustTarget
+    assert claims[2].kind == .Pods
+}
+
+test "the first matching row wins" {
+    let f = folder_at(PROJECT, [item("pom.xml", .File), item("Cargo.toml", .File), item("target", .Dir)])
+    let claims = beside(f)
+    assert claims.len() == 1
+    assert claims[0].kind == .RustTarget
+    let g = folder_at(PROJECT, [item("pubspec.yaml", .File), item("build.gradle", .File), item("build", .Dir)])
+    assert beside(g).len() == 1
+}
+
+test "each of the eight folder names with no proof file is not claimed" {
+    for name in ["node_modules", "target", "build", ".gradle", "Pods", ".dart_tool", ".venv", "venv"] {
+        let f = folder_at(PROJECT, [item("README.md", .File), item("main.c", .File), item(name, .Dir)])
+        assert is_pass(judge_beside(f, .NotRead))
+    }
+}
+
+test "the proof file of another tool is not proof" {
+    assert is_pass(judge_beside(project_with(PROJECT, "node_modules", "Cargo.toml"), .NotRead))
+    assert is_pass(judge_beside(project_with(PROJECT, "target", "package.json"), .NotRead))
+    assert is_pass(judge_beside(project_with(PROJECT, "Pods", "pubspec.yaml"), .NotRead))
+    assert is_pass(judge_beside(project_with(PROJECT, ".dart_tool", "Podfile"), .NotRead))
+    assert is_pass(judge_beside(project_with(PROJECT, ".venv", "Cargo.toml"), .NotRead))
+    assert is_pass(judge_beside(project_with(PROJECT, "venv", "package.json"), .NotRead))
+}
+
+test "build is left alone beside files people also keep hand-written files next to" {
+    for proof in ["package.json", "CMakeLists.txt", "setup.py", "settings.gradle", "settings.gradle.kts"] {
+        assert is_pass(judge_beside(project_with(PROJECT, "build", proof), .NotRead))
+    }
+}
+
+test "env is not claimed beside the files that name a venv" {
+    for proof in ["pyproject.toml", "requirements.txt", "Pipfile", "setup.py"] {
+        assert is_pass(judge_beside(project_with(PROJECT, "env", proof), .NotRead))
+    }
+}
+
+test "the proof must be a plain file" {
+    for kind in [std.sys.FileKind.Dir, .Symlink] {
+        let f = folder_at(PROJECT, [item("package.json", kind), item("node_modules", .Dir)])
+        assert is_pass(judge_beside(f, .NotRead))
+        let g = folder_at(PROJECT, [item("Cargo.toml", kind), item("target", .Dir)])
+        assert is_pass(judge_beside(g, .NotRead))
+        let h = folder_at(PROJECT, [item("package.json", kind), item(".next", .Dir)])
+        assert is_pass(judge_next(h, .NotRead))
+    }
+}
+
+test "the target must be a folder" {
+    for kind in [std.sys.FileKind.File, .Symlink] {
+        let f = folder_at(PROJECT, [item("package.json", .File), item("node_modules", kind)])
+        assert is_pass(judge_beside(f, .NotRead))
+        let g = folder_at(PROJECT, [item("package.json", .File), item(".next", kind)])
+        assert is_pass(judge_next(g, .NotRead))
+    }
+}
+
+test "the home folder itself is never a project" {
+    assert is_pass(judge_beside(project_with(HOME, ".gradle", "settings.gradle"), .NotRead))
+    assert is_pass(judge_beside(project_with(HOME, "node_modules", "package.json"), .NotRead))
+    assert is_pass(judge_next(project_with(HOME, ".next", "package.json"), .Text(NEXT_JSON)))
+}
+
+test "nothing is claimed inside an installed package or app" {
+    for path in [
+        "/usr/local/lib/node_modules/npm",
+        "/Users/x/dev/app/node_modules/dep",
+        "/Users/x/dev/node_modules",
+        "/Applications/Some.app/Contents/Resources",
+        "/Users/x/dev/Some.app",
+    ] {
+        assert is_pass(judge_beside(project_with(path, "node_modules", "package.json"), .NotRead))
+        assert is_pass(judge_beside(project_with(path, "target", "Cargo.toml"), .NotRead))
+        assert is_pass(judge_next(project_with(path, ".next", "package.json"), .Text(NEXT_JSON)))
+        let env = folder_at(path, [item("pyvenv.cfg", .File)])
+        assert is_pass(judge_python_env(env, .Text("home = /usr/bin")))
+    }
+}
+
+test "a name that only looks like an app or node_modules is still a project" {
+    assert beside(project_with("/Users/x/dev/my.application", "target", "Cargo.toml")).len() == 1
+    assert beside(project_with("/Users/x/dev/node_modules2/p", "target", "Cargo.toml")).len() == 1
+}
+
+test "in a place where apps keep their own files a claim is a guess, and says so" {
+    for path in [
+        "/Users/x/.cache/tool",
+        "/Users/x/.vscode/extensions/ext",
+        "/Users/x/Library/Application Support/Tool",
+        "/opt/tool",
+        "/opt",
+        "/usr/local/share/tool",
+        "/Library/Tool",
+        "/Applications/Tool",
+    ] {
+        let claims = beside(project_with(path, "target", "Cargo.toml"))
+        assert claims.len() == 1
+        assert claims[0].unsure
+        assert claims[0].kind == .RustTarget
+        assert claims[0].project == .Some(path.clone())
+        assert claims[0].reason == "It is named target and is beside Cargo.toml, in a place where apps keep their own files"
+        let next = claims_of(judge_next(project_with(path, ".next", "package.json"), .Text(NEXT_JSON)))
+        assert next.len() == 1
+        assert next[0].unsure
+        assert next[0].reason == "It is named .next and is beside a package.json that lists next, in a place where apps keep their own files"
+        assert is_pass(judge_python_env(folder_at(path, [item("pyvenv.cfg", .File)]), .Text("home = /usr/bin")))
+    }
+}
+
+test "other places are not app places" {
+    for path in ["/Users/x/dev/.cache/app", "/Users/x/dev/Library/app", "/optical/app", "/usr/localized/app", "/Users/xavier/.cfg/app", "/Volumes/Disk/app"] {
+        let claims = beside(project_with(path, "target", "Cargo.toml"))
+        assert claims.len() == 1
+        assert !claims[0].unsure
+        assert claims[0].reason == "It is named target and is beside Cargo.toml"
+    }
+}
+
+test ".next asks to read package.json" {
+    assert reads(judge_next(project_with(PROJECT, ".next", "package.json"), .NotRead), "package.json")
+}
+
+test ".next is claimed when package.json lists next, and the claim says what was seen" {
+    let claims = claims_of(next_in(project_with(PROJECT, ".next", "package.json"), NEXT_JSON))
+    assert claims.len() == 1
+    assert claims[0].kind == .NextBuild
+    assert inside(claims[0], ".next")
+    assert claims[0].reason == "It is named .next and is beside a package.json that lists next"
+    assert !claims[0].unsure
+    assert claims[0].project == .Some(PROJECT)
+}
+
+test "next in devDependencies counts too" {
+    let text = "{\"dependencies\": {}, \"devDependencies\": {\"next\": \"^14\"}}"
+    assert claims_of(next_in(project_with(PROJECT, ".next", "package.json"), text)).len() == 1
+}
+
+test "next anywhere else in package.json is not proof" {
+    let f = project_with(PROJECT, ".next", "package.json")
+    assert is_pass(next_in(f, "{\"scripts\": {\"build\": \"next build\"}, \"dependencies\": {\"react\": \"18\"}}"))
+    assert is_pass(next_in(f, "{\"name\": \"next\", \"dependencies\": {\"react\": \"next\"}}"))
+    assert is_pass(next_in(f, "{\"peerDependencies\": {\"next\": \"14\"}}"))
+    assert is_pass(next_in(f, "{\"dependencies\": {\"nextra\": \"1\", \"next-auth\": \"1\"}}"))
+    assert is_pass(next_in(f, "{\"dependencies\": \"next\"}"))
+    assert is_pass(next_in(f, "{}"))
+}
+
+test "a package.json that is not valid JSON is not proof" {
+    let f = project_with(PROJECT, ".next", "package.json")
+    assert is_pass(next_in(f, "{\"dependencies\": {\"next\": "))
+    assert is_pass(next_in(f, "dependencies next"))
+    assert is_pass(next_in(f, ""))
+    assert is_pass(next_in(f, "[\"next\"]"))
+}
+
+test "a package.json that can't be read is not proof" {
+    assert is_pass(judge_next(project_with(PROJECT, ".next", "package.json"), .Unreadable))
+}
+
+test ".next without package.json, or a lookalike beside it, is never read" {
+    assert is_pass(judge_next(folder_at(PROJECT, [item(".next", .Dir)]), .NotRead))
+    assert is_pass(judge_next(project_with(PROJECT, "next", "package.json"), .NotRead))
+    assert is_pass(judge_next(project_with(PROJECT, ".nuxt", "package.json"), .NotRead))
+}
+
+priv fn env_folder(path: str) -> bloodlet.rules.Folder {
+    folder_at(path, [item("pyvenv.cfg", .File), item("bin", .Dir), item("lib", .Dir)])
+}
+
+test "a folder with a pyvenv.cfg asks to read it" {
+    assert reads(judge_python_env(env_folder("/Users/x/dev/app/env"), .NotRead), "pyvenv.cfg")
+}
+
+test "an environment with a home line is claimed whole, unsure, under any name" {
+    for path in ["/Users/x/dev/app/env", "/Users/x/dev/app/.venv", "/Volumes/Disk/py/anything"] {
+        let claims = claims_of(env_in(env_folder(path), "home = /opt/homebrew/bin\ninclude-system-site-packages = false\nversion = 3.12.1\n"))
+        assert claims.len() == 1
+        assert claims[0].kind == .PythonEnv
+        assert (match claims[0].target { .Folder => true, _ => false })
+        assert claims[0].unsure
+        assert claims[0].project == (try std.path.parent(path)).ok()
+        assert claims[0].last_used == .None
+        assert claims[0].reason == "It holds a pyvenv.cfg with a home line, which Python writes into every virtual environment"
+    }
+}
+
+test "the home line may have no spaces around the equals sign" {
+    assert claims_of(env_in(env_folder("/Users/x/dev/app/env"), "home=/usr/bin")).len() == 1
+    assert claims_of(env_in(env_folder("/Users/x/dev/app/env"), "version = 3\n  home\t=\t/usr/bin\r\n")).len() == 1
+}
+
+test "a pyvenv.cfg with no home line is not proof" {
+    let f = env_folder("/Users/x/dev/app/env")
+    assert is_pass(env_in(f, "version = 3.12.1\n"))
+    assert is_pass(env_in(f, "homepage = /usr/bin"))
+    assert is_pass(env_in(f, "home\n"))
+    assert is_pass(env_in(f, "home =\n"))
+    assert is_pass(env_in(f, "# home = /usr/bin"))
+    assert is_pass(env_in(f, ""))
+    assert is_pass(judge_python_env(f, .Unreadable))
+}
+
+test "pyvenv.cfg must be a plain file" {
+    for kind in [std.sys.FileKind.Dir, .Symlink] {
+        assert is_pass(judge_python_env(folder_at("/Users/x/dev/app/env", [item("pyvenv.cfg", kind)]), .NotRead))
+    }
+    assert is_pass(judge_python_env(folder_at("/Users/x/dev/app/env", [item("bin", .Dir)]), .NotRead))
+}
+
+test "the rules are in the order the scanner shows a folder to them" {
+    let names = rules().map { r => r.name.clone() }
+    assert names == ["projects.beside", "projects.next", "projects.python_env"]
+}
+
+test "projects are the last rules, so a claim inside a folder can't hide a rule meant for the whole folder" {
+    let all = bloodlet.rules.all()
+    let names = all.map { r => r.name.clone() }
+    assert names[names.len() - 3..] == ["projects.beside", "projects.next", "projects.python_env"]
+}
+
+priv const ROOT: str = "/Users/x/dev"
+
+priv fn file(path: str, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, Vec.filled(len, 0u8))?
+}
+
+priv fn text(path: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, body)?
+}
+
+priv fn path_of(f: bloodlet.Finding) -> str {
+    match f.place {
+        .Path { path, .. } => path.clone(),
+        .Owned { name, .. } => name.clone(),
+    }
+}
+
+priv fn at(r: bloodlet.scan.Report, path: str) -> bloodlet.Finding {
+    for f in r.findings {
+        if path_of(f) == path { return f.clone() }
+    }
+    assert false
+    r.findings[0].clone()
+}
+
+test "a project with several tools is found once per folder, with sizes and the project" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/full/package.json", NEXT_JSON)?
+        text("$ROOT/full/Cargo.toml", "[package]")?
+        file("$ROOT/full/node_modules/a/index.js", 5000)?
+        file("$ROOT/full/target/debug/bin", 10_000)?
+        file("$ROOT/full/.next/build", 1)?
+        file("$ROOT/full/build/out.js", 4096)?
+        file("$ROOT/full/src/main.rs", 100)?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 3
+        assert r.total == 4096 * 2 + 8192 + 12288 + 4096 + 4096 + 4096
+        let modules = at(r, "$ROOT/full/node_modules")
+        assert modules.kind == .NodeModules
+        assert modules.class == .Regrows
+        assert modules.allocated == 8192
+        assert modules.project == .Some("$ROOT/full")
+        assert modules.reason == "It is named node_modules and is beside package.json"
+        let target = at(r, "$ROOT/full/target")
+        assert target.kind == .RustTarget
+        assert target.allocated == 12288
+        assert target.project == .Some("$ROOT/full")
+        let next = at(r, "$ROOT/full/.next")
+        assert next.kind == .NextBuild
+        assert next.allocated == 4096
+        assert next.project == .Some("$ROOT/full")
+    }
+}
+
+test "a build folder beside only package.json is not found" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/site/package.json", "{}")?
+        file("$ROOT/site/build/hand_written.js", 1)?
+        file("$ROOT/site/node_modules/a", 1)?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 1
+        assert path_of(r.findings[0]) == "$ROOT/site/node_modules"
+    }
+}
+
+test "a .venv beside requirements.txt is found once, as a folder that regrows" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/py/requirements.txt", "requests")?
+        text("$ROOT/py/.venv/pyvenv.cfg", "home = /usr/bin\n")?
+        file("$ROOT/py/.venv/lib/x", 4096)?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 1
+        let f = r.findings[0]
+        assert path_of(f) == "$ROOT/py/.venv"
+        assert f.kind == .PythonEnv
+        assert f.class == .Regrows
+        assert f.allocated == 8192
+        assert f.project == .Some("$ROOT/py")
+    }
+}
+
+test "an env with a pyvenv.cfg is found for review, with the folder above it as project" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/py/env/pyvenv.cfg", "home = /usr/bin\n")?
+        file("$ROOT/py/env/lib/x", 4096)?
+        file("$ROOT/py/main.py", 1)?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 1
+        let f = r.findings[0]
+        assert path_of(f) == "$ROOT/py/env"
+        assert f.kind == .PythonEnv
+        assert f.class == .Review
+        assert f.allocated == 8192
+        assert f.project == .Some("$ROOT/py")
+    }
+}
+
+test "an env that only looks like one is not found" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/py/env/pyvenv.cfg", "nothing here")?
+        text("$ROOT/py/requirements.txt", "requests")?
+        file("$ROOT/py/env/mine.py", 1)?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.is_empty()
+    }
+}
+
+test "a node_modules inside another is not reported twice" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/web/package.json", "{}")?
+        text("$ROOT/web/node_modules/a/package.json", "{}")?
+        file("$ROOT/web/node_modules/a/node_modules/c/y", 1)?
+        text("$ROOT/web/node_modules/a/node_modules/c/package.json", "{}")?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 1
+        assert path_of(r.findings[0]) == "$ROOT/web/node_modules"
+        assert r.findings[0].allocated == 4096 * 3
+    }
+}
+
+test "an environment inside a claimed node_modules is not reported on its own" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$ROOT/web/package.json", "{}")?
+        text("$ROOT/web/node_modules/tool/env/pyvenv.cfg", "home = /usr/bin")?
+        let r = bloodlet.scan.scan(ROOT, HOME)?
+        assert r.findings.len() == 1
+        assert r.findings[0].kind == .NodeModules
+    }
+}
+
+test "the home folder's own settings are not a project" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("$HOME/settings.gradle", "")?
+        file("$HOME/.gradle/caches/x", 1)?
+        file("$HOME/.gradle/build/x", 1)?
+        let r = bloodlet.scan.scan(HOME, HOME)?
+        assert r.findings.is_empty()
+    }
+}
+
+test "a global install beside node_modules is left alone" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        text("/usr/local/lib/node_modules/npm/package.json", "{}")?
+        file("/usr/local/lib/node_modules/npm/node_modules/a", 1)?
+        let r = bloodlet.scan.scan("/usr/local/lib", HOME)?
+        assert r.findings.is_empty()
+    }
+}
