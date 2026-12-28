@@ -14,7 +14,6 @@ pub const LABEL_H: f32 = 38.0
 const NAME_MOST: u64 = 17
 pub const SMALL: f32 = 0.70
 const LIST_TOP: f32 = 124.0
-const FADE_S: f32 = 0.25
 
 @derive(Copy)
 pub struct Hang { pub x: f32, pub y: f32, pub r: f32 }
@@ -53,13 +52,12 @@ pub struct Screen {
     pub app: bloodlet.app.App
     pub skin: bloodlet.gore.Skin
     pub pulse: bloodlet.gore.Pulse
-    pub still: bool
     pub focus: ui.Id
 }
 
-pub fn Screen.new(move app: bloodlet.app.App, skin: bloodlet.gore.Skin, still: bool) -> Screen {
+pub fn Screen.new(move app: bloodlet.app.App, skin: bloodlet.gore.Skin) -> Screen {
     Screen {
-        app, skin, still, pulse: if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} },
+        app, skin, pulse: bloodlet.gore.Pulse {},
         focus: ui.Id.none(),
     }
 }
@@ -176,7 +174,7 @@ pub fn draw(s: Screen, mut v: ui.View<bloodlet.app.Msg>) {
     let a = s.app
     let f = bloodlet.gore.Fit.of(v.vp())
     let panel = a.open.is_some() || a.unread
-    let opened = std.num.clamp(ease(mut v, s, "open", if panel { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0)
+    let opened = std.num.clamp(v.spring("open", if panel { 1.0 } else { 0.0 }, ui.motion.DRIFT), 0.0, 1.0)
     let zoom = 1.0 - (1.0 - SMALL) * opened
     let shift = -232.0 * opened
     let heart = bloodlet.gore.Spot { x: 640.0 + shift, y: 360.0 + (HEART.y - 360.0) * zoom, r: HEART.r * zoom }
@@ -191,16 +189,16 @@ pub fn draw(s: Screen, mut v: ui.View<bloodlet.app.Msg>) {
             let h = hang(o.place)
             let lit = over(mut v, "organ${o.place}") || over(mut v, "name${o.place}") || s.focus == organ_id(o.place) || s.focus == name_id(o.place)
             lit_any = lit_any || lit
-            let r = ease(mut v, s, "r${o.place}", radius(o.bytes, k, h.r), ui.motion.SETTLE)
+            let r = v.spring("r${o.place}", radius(o.bytes, k, h.r), ui.motion.SETTLE)
             let rest = bloodlet.gore.Spot { x: 640.0 + (h.x - 640.0) * zoom + shift, y: 360.0 + (h.y - 360.0) * zoom, r: r * zoom }
             rests[i] = rest
             drawn[i] = bloodlet.gore.Organ {
                 at: s.pulse.sway(rest, o.place), shape: o.place
-                level: std.num.clamp(ease(mut v, s, "level${o.place}", a.share(i), ui.motion.CAMERA), 0.0, 1.0)
-                lit: std.num.clamp(ease(mut v, s, "lit${o.place}", if lit { 1.0 } else { 0.0 }, ui.motion.SWIFT), 0.0, 1.0)
+                level: std.num.clamp(v.spring("level${o.place}", a.share(i), ui.motion.CAMERA), 0.0, 1.0)
+                lit: std.num.clamp(v.spring("lit${o.place}", if lit { 1.0 } else { 0.0 }, ui.motion.SWIFT), 0.0, 1.0)
             }
         }
-        let hush = std.num.clamp(ease(mut v, s, "hush", if lit_any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
+        let hush = std.num.clamp(v.spring("hush", if lit_any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
         let body = bloodlet.gore.Body { heart, pulse: s.pulse, hush }
         body.paint(mut v, s.skin, drawn[0..a.organs.len()])
 
@@ -432,8 +430,4 @@ fn keys(mut v: ui.View<bloodlet.app.Msg>, panel: bool) {
         v.key(.Down, none, .Scroll { dy: bloodlet.app.ROW_H })
         v.key(.Up, none, .Scroll { dy: 0.0 - bloodlet.app.ROW_H })
     }
-}
-
-fn ease(mut v: ui.View<bloodlet.app.Msg>, s: Screen, name: str, target: f32, token: ui.motion.Token) -> f32 {
-    if s.still { target } else { v.spring(name, target, token) }
 }

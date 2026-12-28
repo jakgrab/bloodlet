@@ -13,7 +13,6 @@ pub struct Organ {
     /// How far through being cut open and drained, 0 to 1.
     pub cut: f32 = 0.0
     pub left: f32 = 1.0
-    pub opacity: f32 = 1.0
 }
 pub const SHAPES: u64 = 8
 fn Organ.radius(o: Organ) -> f32 { o.at.r * (1.0 - (1.0 - o.left) * ease(0.40, 1.0, o.cut)) }
@@ -34,17 +33,13 @@ pub struct Pulse {
     flow: f32 = 0.0
     turn: f32 = 0.0
     seconds: f32 = 0.0
-    frozen: bool = false
 }
 const FLOW_LOOP: f32 = 25.0
 const TURN_S: f32 = 9.67
 const CELL: f32 = 15.0
 const LAG: f32 = 0.0020
 
-pub fn Pulse.still() -> Pulse { Pulse { phase: 0.9, frozen: true } }
-
 pub fn Pulse.advance(mut p: Pulse, dt: f32, pace: Pace) {
-    if p.frozen { return }
     let step = std.num.min(dt, 0.1)
     p.seconds += step
     let rate: f32 = match pace {
@@ -99,21 +94,18 @@ fn Body.paint_wet<Msg>(b: Body, mut v: ui.View<Msg>, f: Fit, organs: [Organ]) {
         at: ui.Rect.new(0.0, 0.0, v.vp().w, v.vp().h), material: ROOM
         fill: lanes(b.heart.x / 1000.0, b.heart.y / 1000.0, b.pulse.phase), border_w: 1.0, border_color: lanes(squeeze(b.pulse.phase), 0.0, 0.0)
     })
-    for i in 0..organs.len() { if organs[i].opacity >= 1.0 { let _ = v.paint_rect(vessel(b, f, organs[i], i, blood)) } }
+    for i in 0..organs.len() { let _ = v.paint_rect(vessel(b, f, organs[i], i, blood)) }
     let r = b.heart.r
     let _ = v.paint_rect(ui.PaintRect {
         at: f.rect(b.heart.x - 0.75 * r - 63.0, b.heart.y - 1.125 * r - 63.0, 1.5 * r + 126.0, 0.875 * r + 63.0), material: AORTA
         fill: lanes(0.0, 0.0, b.hush), border_w: 1.0, border_color: blood
     })
-    if !b.pulse.frozen {
-        for i in 0..organs.len() { for j in 0..DRIPS { if drip(organs[i], i, j) is .Some(d) { let _ = v.paint_rect(d.mark(f)) } } }
-    }
+    for i in 0..organs.len() { for j in 0..DRIPS { if drip(organs[i], i, j) is .Some(d) { let _ = v.paint_rect(d.mark(f)) } } }
     for o in organs {
-        let a = std.num.clamp(o.opacity, 0.0, 1.0)
-        if a <= 0.0 || o.radius() < 0.5 { continue }
+        if o.radius() < 0.5 { continue }
         let _ = v.paint_rect(ui.PaintRect {
             at: f.around(o.at, o.at.r * 1.42 + 4.0), material: ORGAN, radius: b.pulse.turn, border_w: (1 + o.shape % SHAPES).to_f32()
-            fill: ui.Color { r: o.lit, g: o.level, b: b.felt(o.at), a }
+            fill: ui.Color { r: o.lit, g: o.level, b: b.felt(o.at), a: 1.0 }
             border_color: lanes(o.cut, o.left, b.hush)
         })
     }
@@ -137,7 +129,7 @@ const DRIPS: u64 = 5
 struct Drip { at: Spot, fall: f32 }
 fn drip(o: Organ, i: u64, j: u64) -> Option<Drip> {
     let fall = (o.cut - 0.34) * 1.9 - j.to_f32() * 0.16
-    if o.opacity < 1.0 || o.cut >= 0.985 || fall < 0.0 || fall > 1.0 { return .None }
+    if o.cut >= 0.985 || fall < 0.0 || fall > 1.0 { return .None }
     let wild = std.f32.fract(std.f32.sin((i * 5 + j + 1).to_f32() * 12.9898) * 437.58 + 437.58)
     .Some(Drip { fall, at: Spot { x: o.at.x + (wild - 0.5) * o.at.r * 0.9, y: o.at.y + o.at.r * 0.55 + 620.0 * fall * fall, r: 5.0 + 6.0 * wild } })
 }

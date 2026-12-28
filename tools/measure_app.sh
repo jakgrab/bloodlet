@@ -19,7 +19,7 @@ script="0.5 move 640 700; 0.6 mark scanning; 3 mark -; 3.1 shot $out/scanning.pn
 18.1 click 1144 758; 19.6 shot $out/unread.png; 19.7 click 1144 758; \
 21 click 756 640; 21.1 move 640 760; 22.6 shot $out/panel.png; 23 mark panel; 26 mark -; \
 26.1 key 48; 26.3 key 48; 26.5 key 48; 27.5 shot $out/focus.png; \
-27.6 key 53; 27.7 still 1; 29 shot $out/still.png; 29.5 quit"
+27.6 key 53; 29.5 quit"
 
 pmset -g batt | head -1
 caffeinate -u -t 2 || true; caffeinate -d -w $$ &

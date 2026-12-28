@@ -1,12 +1,10 @@
 ///     blood run bloodlet.gore.demo            click an organ to fill it, its name to fill part of it
 ///     blood run bloodlet.gore.demo -- flat    as on a Mac that can't compile the shaders
-///     blood run bloodlet.gore.demo -- still   as with Reduce Motion on
 namespace bloodlet.gore.demo
 
 const N: u64 = 8
 const HEART: bloodlet.gore.Spot = bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }
 const CLEAN_S: f32 = 5.3
-const FADE_S: f32 = 0.25
 const NAP_MS: u64 = 250
 
 struct Fake { name: str, gb: f32, x: f32, y: f32, name_above: bool = false }
@@ -30,16 +28,12 @@ pub enum Stage { Choosing, Cleaning { from: f32 }, Cleaned }
 pub enum Msg { Fill { i: u64 }, FillPart { i: u64 }, Clean, Reset }
 
 @derive(Copy)
-struct Seen { level: f32, cut: f32, left: f32 }
 struct State {
     level: [f32; 8] = [1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]
     stage: Stage = .Choosing
     skin: bloodlet.gore.Skin
-    still: bool
     pulse: bloodlet.gore.Pulse
     t: f32 = 0.0
-    was: [Seen; 8] = [Seen { level: 0.0, cut: 0.0, left: 1.0 }; 8]
-    changed: f32 = -1.0
 }
 fn Fake.name_y(d: Fake) -> f32 { let r = d.spot().r
     if d.name_above { d.y - r * 1.02 - 30.0 } else { d.y + r * 1.16 + 8.0 }
@@ -60,33 +54,23 @@ fn State.cut(s: State, i: u64) -> f32 {
         }
     }
 }
-fn State.fading(s: State) -> bool { s.still && s.t - s.changed < FADE_S }
 fn State.left(s: State, i: u64) -> f32 { if s.level[i] == 1.0 { 0.34 } else { std.f32.sqrt(1.0 - s.level[i]) } }
 fn State.used(s: State) -> f32 { let gb: f32 = 441.5
     for i in 0..N { gb -= fake(i).gb * s.level[i] * bloodlet.gore.ease(0.30, 0.92, s.cut(i)) }
     gb
 }
-fn State.moving(s: State) -> bool { !s.still || s.fading() }
 
-fn calm(mut s: State, still: bool) {
-    s.still = still
-    s.pulse = if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} }
-}
-fn advance(mut s: State, dt: f32) -> bool {
-    let moved = s.moving()
+fn advance(mut s: State, dt: f32) {
     s.t += dt
     if s.stage is .Cleaning { from } && s.t - from > CLEAN_S { s.stage = .Cleaned }
     s.pulse.advance(dt, match s.stage { .Choosing => .Resting, .Cleaning(_) => .Cutting, .Cleaned => .Relieved })
-    moved || s.moving()
 }
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    for i in 0..N { s.was[i] = Seen { level: s.level[i], cut: s.cut(i), left: s.left(i) } }
-    s.changed = s.t
     let choosing = s.stage == .Choosing
     match msg {
         .Fill { i } => if choosing { s.level[i] = if s.level[i] == 1.0 { 0.0 } else { 1.0 } }
         .FillPart { i } => if choosing { s.level[i] = 0.706 }
-        .Clean => if choosing && s.total() > 0.0 { s.stage = if s.still { .Cleaned } else { .Cleaning { from: s.t } } }
+        .Clean => if choosing && s.total() > 0.0 { s.stage = .Cleaning { from: s.t } }
         .Reset => {
             s.level = [1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0]
             s.stage = .Choosing
@@ -126,7 +110,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             let rest = fake(i).spot()
             organs[i] = bloodlet.gore.Organ {
                 at: s.pulse.sway(rest, i), shape: i
-                level: if s.still { s.level[i] } else { std.num.clamp(v.spring("level${i}", s.level[i], ui.motion.CAMERA), 0.0, 1.0) }
+                level: std.num.clamp(v.spring("level${i}", s.level[i], ui.motion.CAMERA), 0.0, 1.0)
                 lit: std.num.clamp(v.spring("lit${i}", if lit { 1.0 } else { 0.0 }, ui.motion.SWIFT), 0.0, 1.0)
                 cut: s.cut(i)
                 left: s.left(i)
@@ -134,17 +118,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
         let hush = std.num.clamp(v.spring("hush", if any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
         let body = bloodlet.gore.Body { heart: HEART, pulse: s.pulse, hush }
-        if s.fading() {
-            let gone = std.num.min((s.t - s.changed) / FADE_S, 1.0)
-            let both = [organs[0]; 16]
-            for i in 0..N {
-                both[i] = organs[i]
-                both[N + i] = bloodlet.gore.Organ { level: s.was[i].level, cut: s.was[i].cut, left: s.was[i].left, opacity: 0.99 * (1.0 - gone), ..organs[i] }
-            }
-            body.paint(mut v, s.skin, both)
-        } else {
-            body.paint(mut v, s.skin, organs)
-        }
+        body.paint(mut v, s.skin, organs)
 
         let cleaning = s.stage is .Cleaning(_)
         v.stack("words", ui.Box.fill()) { mut v =>
@@ -187,12 +161,10 @@ pub fn main() -> u8 {
         let _ = sh.font(SERIF, "assets/fonts/LibreCaslonCondensed-SemiBold.ttf", 6)
         let _ = sh.font(MONO, "assets/fonts/OpenMono-Regular.ttf", 4)
         let skin = if args.contains("flat") { bloodlet.gore.Skin.Flat } else { bloodlet.gore.Skin.dress(sh) }
-        let s = State { skin, still: false, pulse: bloodlet.gore.Pulse {} }
+        let s = State { skin, pulse: bloodlet.gore.Pulse {} }
         std.sys.Stdio.eprintln("${skin}")
         let w = ui.Scene.new<Msg>(1280.0, 800.0)
-        w.reserve_paint(bloodlet.gore.marks(2 * N) + 8)
-        // `.Reduced` would make hover jump. Here it only brightens, so it may fade.
-        w.prefer(.Full)
+        w.reserve_paint(bloodlet.gore.marks(N) + 8)
         let ev = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
         let last = std.perf.now_ns()
         let resting = false
@@ -201,20 +173,14 @@ pub fn main() -> u8 {
             let seen = bloodlet.gore.in_sight()
             let kind = ui.engine.FrameKind.Idle
             if seen {
-                let still = args.contains("still") || bloodlet.gore.wants_stillness()
-                if still != s.still {
-                    calm(mut s, still)
-                    w.invalidate()
-                }
                 let dt = if resting { 0.0 } else { std.num.min((now - last).to_f32() / 1.0e9, 0.1) }
-                if advance(mut s, dt) { w.invalidate() }
+                advance(mut s, dt)
+                w.invalidate()
                 kind = w.step_host_with(s, mut sh, draw)
             }
             last = now
-            let active = seen && (s.moving() || w.wants_frame())
-            let idle = kind == .Idle && !active
-            if !idle || !resting { let _ = sh.present(mut w, kind, active) }
-            resting = idle
+            if seen || !resting { let _ = sh.present(mut w, kind, seen) }
+            resting = !seen
             if !sh.poll_inputs_with(if seen { 100 } else { NAP_MS }, mut ev.items.slice_mut(0, 32), mut w, mut s, ui.OutlineText {}, draw, on) { break }
         }
         0
@@ -222,12 +188,6 @@ pub fn main() -> u8 {
 }
 
 test "every cut has finished by the time cleaning ends" {
-    let s = State { skin: .Flat, still: false, pulse: bloodlet.gore.Pulse {}, level: [1.0; 8], stage: .Cleaning { from: 0.0 }, t: CLEAN_S }
+    let s = State { skin: .Flat, pulse: bloodlet.gore.Pulse {}, level: [1.0; 8], stage: .Cleaning { from: 0.0 }, t: CLEAN_S }
     for i in 0..N { assert s.cut(i) == 1.0 }
-}
-test "the step that ends a fade is drawn, and nothing after it" {
-    let s = State { skin: .Flat, still: true, pulse: bloodlet.gore.Pulse.still(), changed: 0.0 }
-    assert advance(mut s, FADE_S - 0.01)
-    assert advance(mut s, 0.02) && !s.moving()
-    assert !advance(mut s, 0.02)
 }

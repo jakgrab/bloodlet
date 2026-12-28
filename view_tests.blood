@@ -27,7 +27,7 @@ priv fn mixed() -> Vec<bloodlet.Finding> {
 priv fn screen(move r: bloodlet.scan.Report) -> Screen {
     let a = bloodlet.app.App.new("/h", "/h", std.time.Timestamp { ns: 0 }, bloodlet.organs.Layout.empty(), .None)
     a.finish(r)
-    Screen.new(a, .Flat, true)
+    Screen.new(a, .Flat)
 }
 
 priv fn on(mut s: Screen, move msg: bloodlet.app.Msg, move cmds: ui.Cmds<bloodlet.app.Msg>) -> ui.Cmds<bloodlet.app.Msg> {
