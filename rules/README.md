@@ -38,6 +38,6 @@ Never run a rule on your own files. Use `MemFs` or a temporary folder.
 
 A rule sees one folder and what is directly in it. These need more:
 
-- Anything that needs a command, such as `simctl`, `docker` or `tmutil`.
+- Anything that needs a command, such as `simctl` or `docker`.
 - Anything that compares the whole scan, such as duplicate files or the biggest files.
 - Anything that needs a file other than one small plain file in the folder.

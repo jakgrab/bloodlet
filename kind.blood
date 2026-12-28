@@ -66,11 +66,10 @@ pub enum Kind {
     EditorWorkspaceStorage
     AiToolCache
 
-    // Machine learning: `rules/ml.blood`, except single-app model stores
+    // Machine learning: `rules/ml.blood`
     OllamaModel
     LmStudioModel
     HuggingFaceModel
-    DuplicateModel
     CondaEnv
     CondaPackageCache
     TrainingCheckpoint
@@ -92,7 +91,6 @@ pub enum Kind {
     ToolchainDownload
 
     // Hidden space: `rules/hidden_space.blood`
-    LocalSnapshot
     ICloudCopy
 
     // Everyday clutter: `rules/clutter.blood`
@@ -126,7 +124,6 @@ pub enum Owner {
     SdkManager
     AvdManager
     VersionManager
-    TimeMachine
     ICloud
 }
 
@@ -460,12 +457,6 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             if_removed: "Code that uses it waits for the download",
             regrowth: .Downloaded { by: "the library, the next time your code asks for it" },
         },
-        .DuplicateModel => KindFacts {
-            label: "Same model stored twice", class: .Review, action: .Some(.Trash),
-            made_by: "Two apps that each keep their own copy",
-            if_removed: "The app that used this copy has to download it again",
-            regrowth: .Downloaded { by: "the app that used this copy" },
-        },
         .CondaEnv => KindFacts {
             label: "Conda environment", class: .Review, action: .Some(.Tool(.Conda)),
             made_by: "Conda, when you made an environment",
@@ -543,12 +534,6 @@ pub fn Kind.facts(kind: Kind) -> KindFacts {
             made_by: "A version manager, when it installed a language",
             if_removed: "Installed versions keep working",
             regrowth: .Downloaded { by: "the version manager, when it needs them again" },
-        },
-        .LocalSnapshot => KindFacts {
-            label: "Time Machine local snapshot", class: .Review, action: .None,
-            made_by: "Time Machine",
-            if_removed: "Bloodlet never removes this. macOS clears it when space runs low",
-            regrowth: .Never,
         },
         .ICloudCopy => KindFacts {
             label: "Local copy of an iCloud file", class: .Review, action: .Some(.Tool(.ICloud)),
