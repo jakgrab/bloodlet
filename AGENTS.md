@@ -37,6 +37,10 @@ The repository is public. Keep private notes, local paths and reference images o
 
 Lines marked "Proposed" can change. Ask the owner before changing a "Decided" line or a safety rule. Update the doc when the code changes. Edit it in the main checkout, because a copy in a worktree is lost with the worktree.
 
+## Comments
+
+Write a comment only for a fact that macOS or another tool sets, or for a public contract the signature can't show. Otherwise rename something, use a type, or put the reason in the name of a test. This holds for `//` and `///`, and for shaders and scripts.
+
 ## Never
 
 - Never open the window on your own home folder in an agent run. Build a made-up one with `tools/fake_home.py` and set `HOME` to it.
