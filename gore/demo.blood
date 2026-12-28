@@ -1,5 +1,3 @@
-/// Runs the body on its own, with invented organs. It opens no files and scans nothing.
-///
 ///     blood run bloodlet.gore.demo            click an organ to fill it, its name to fill part of it
 ///     blood run bloodlet.gore.demo -- flat    as on a Mac that can't compile the shaders
 ///     blood run bloodlet.gore.demo -- still   as with Reduce Motion on
@@ -7,26 +5,23 @@ namespace bloodlet.gore.demo
 
 const N: u64 = 8
 const HEART: bloodlet.gore.Spot = bloodlet.gore.Spot { x: 640.0, y: 338.0, r: 128.0 }
-/// Long enough for all eight cuts to finish, one after another.
 const CLEAN_S: f32 = 5.3
 const FADE_S: f32 = 0.25
-/// How often a hidden window checks whether it can be seen again.
 const NAP_MS: u64 = 250
 
-struct Fake { name: str, gb: f32, x: f32, y: f32 }
+struct Fake { name: str, gb: f32, x: f32, y: f32, name_above: bool = false }
 fn fake(i: u64) -> Fake {
     match i {
         0 => Fake { name: "DerivedData", gb: 18.6, x: 1000.0, y: 476.0 }
         1 => Fake { name: "node_modules", gb: 14.2, x: 262.0, y: 478.0 }
         2 => Fake { name: "Docker", gb: 31.0, x: 306.0, y: 190.0 }
         3 => Fake { name: "Package caches", gb: 9.8, x: 508.0, y: 588.0 }
-        4 => Fake { name: "AI models", gb: 22.4, x: 940.0, y: 190.0 }
+        4 => Fake { name: "AI models", gb: 22.4, x: 940.0, y: 190.0, name_above: true }
         5 => Fake { name: "App caches", gb: 7.1, x: 1118.0, y: 300.0 }
         6 => Fake { name: "Build folders", gb: 11.7, x: 776.0, y: 586.0 }
-        _ => Fake { name: "Installers", gb: 3.3, x: 556.0, y: 104.0 }
+        _ => Fake { name: "Installers", gb: 3.3, x: 556.0, y: 104.0, name_above: true }
     }
 }
-/// Area is size, so sizes compare by eye.
 fn Fake.spot(d: Fake) -> bloodlet.gore.Spot { bloodlet.gore.Spot { x: d.x, y: d.y, r: 20.0 * std.f32.sqrt(d.gb) } }
 
 @derive(Copy, Eq)
@@ -43,19 +38,16 @@ struct State {
     still: bool
     pulse: bloodlet.gore.Pulse
     t: f32 = 0.0
-    /// With reduced motion, what each organ is fading away from, and when that began.
     was: [Seen; 8] = [Seen { level: 0.0, cut: 0.0, left: 1.0 }; 8]
     changed: f32 = -1.0
 }
-/// Two names sit above their organ, clear of the vessels below.
-fn Fake.name_y(d: Fake, i: u64) -> f32 { let r = d.spot().r
-    if i == 4 || i == 7 { d.y - r * 1.02 - 30.0 } else { d.y + r * 1.16 + 8.0 }
+fn Fake.name_y(d: Fake) -> f32 { let r = d.spot().r
+    if d.name_above { d.y - r * 1.02 - 30.0 } else { d.y + r * 1.16 + 8.0 }
 }
 fn State.total(s: State) -> f32 { let t: f32 = 0.0
     for i in 0..N { t += fake(i).gb * s.level[i] }
     t
 }
-/// How far organ `i` is through being cut. The biggest goes first.
 fn State.cut(s: State, i: u64) -> f32 {
     if s.level[i] == 0.0 { return 0.0 }
     match s.stage {
@@ -69,21 +61,17 @@ fn State.cut(s: State, i: u64) -> f32 {
     }
 }
 fn State.fading(s: State) -> bool { s.still && s.t - s.changed < FADE_S }
-/// The size cleaning leaves organ `i`. An emptied one shrivels.
 fn State.left(s: State, i: u64) -> f32 { if s.level[i] == 1.0 { 0.34 } else { std.f32.sqrt(1.0 - s.level[i]) } }
-/// What is still on the disk, as the cuts drain it away.
 fn State.used(s: State) -> f32 { let gb: f32 = 441.5
     for i in 0..N { gb -= fake(i).gb * s.level[i] * bloodlet.gore.ease(0.30, 0.92, s.cut(i)) }
     gb
 }
-/// Whether the next frame can differ from this one without any input.
 fn State.moving(s: State) -> bool { !s.still || s.fading() }
 
 fn calm(mut s: State, still: bool) {
     s.still = still
     s.pulse = if still { bloodlet.gore.Pulse.still() } else { bloodlet.gore.Pulse {} }
 }
-/// Moves time on, and says whether the picture changed. The step that ends a fade still changes it.
 fn advance(mut s: State, dt: f32) -> bool {
     let moved = s.moving()
     s.t += dt
@@ -106,8 +94,6 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     move cmds
 }
-
-// ---- Drawing ----
 
 fn rgb(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 const SERIF: u8 = 16
@@ -149,7 +135,6 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         let hush = std.num.clamp(v.spring("hush", if any { 1.0 } else { 0.0 }, ui.motion.SETTLE), 0.0, 1.0)
         let body = bloodlet.gore.Body { heart: HEART, pulse: s.pulse, hush }
         if s.fading() {
-            // Reduced motion: nothing moves, so the old state fades off the new one.
             let gone = std.num.min((s.t - s.changed) / FADE_S, 1.0)
             let both = [organs[0]; 16]
             for i in 0..N {
@@ -167,7 +152,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             put(mut v, f, "of 494.4 GB", 644.0, 368.0, 12.0, MONO, rgb(0xC98B80))
             for i in 0..N {
                 let d = fake(i)
-                put(mut v, f, "${d.name} ${tenths(d.gb)}", d.x, d.name_y(i), 13.0, MONO, rgb(if s.level[i] > 0.0 { 0xFFE7DA } else { 0xC98B80 }))
+                put(mut v, f, "${d.name} ${tenths(d.gb)}", d.x, d.name_y(), 13.0, MONO, rgb(if s.level[i] > 0.0 { 0xFFE7DA } else { 0xC98B80 }))
             }
             let edge = f.y + 716.0 * f.k
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, edge, v.vp().w, v.vp().h - edge), fill: rgb(0x0D0202) })
@@ -183,7 +168,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 let d = fake(i)
                 let r = d.spot().r
                 hit(mut v, f, "organ${i}", d.x - r, d.y - r, r * 2.0, r * 2.0, "Fill ${d.name}", .Fill { i })
-                hit(mut v, f, "name${i}", d.x - 90.0, d.name_y(i) - 4.0, 180.0, 24.0, "Fill part of ${d.name}", .FillPart { i })
+                hit(mut v, f, "name${i}", d.x - 90.0, d.name_y() - 4.0, 180.0, 24.0, "Fill part of ${d.name}", .FillPart { i })
             }
         }
         if !cleaning { hit(mut v, f, "go", 1040.0, 738.0, 208.0, 40.0, if choosing { "Clean" } else { "Start over" }, if choosing { .Clean } else { .Reset }) }
@@ -210,7 +195,6 @@ pub fn main() -> u8 {
         w.prefer(.Full)
         let ev = Vec.filled(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
         let last = std.perf.now_ns()
-        // Set once a frame has told the display link to stop. Until something changes, nothing more is drawn.
         let resting = false
         loop {
             let now = std.perf.now_ns()
@@ -222,7 +206,6 @@ pub fn main() -> u8 {
                     calm(mut s, still)
                     w.invalidate()
                 }
-                // Time spent resting doesn't count, or a fade would start partly done.
                 let dt = if resting { 0.0 } else { std.num.min((now - last).to_f32() / 1.0e9, 0.1) }
                 if advance(mut s, dt) { w.invalidate() }
                 kind = w.step_host_with(s, mut sh, draw)

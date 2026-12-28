@@ -1,4 +1,3 @@
-/// Old language versions. The plan is in `features/scan-toolchains.md`.
 namespace bloodlet.rules.toolchains
 
 pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

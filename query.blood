@@ -1,21 +1,13 @@
-/// The only commands Bloodlet runs while scanning.
-///
-/// A rule can't build a command. It names a `Query`, and `Query.fixed` holds the program and its
-/// arguments, so every command a scan can run is on this page. Each one must only read.
 namespace bloodlet
 
-/// Something only a tool can answer.
 @derive(std.Eq, std.Hash, std.Show, std.Variants, Copy)
 pub enum Query {
     /// Every simulator, as JSON: `devices` maps a runtime to its simulators.
     SimulatorDevices
 }
 
-/// One command, word for word. No shell ever sees it.
 pub struct Fixed {
-    /// What the report calls the tool.
     pub tool: str
-    /// An absolute path, so `PATH` can't put another program in its place.
     pub program: str
     pub args: Vec<str>
 }
@@ -26,21 +18,15 @@ pub fn Query.fixed(q: Query) -> Fixed {
     }
 }
 
-/// Why a command gave no answer.
 @derive(std.Eq, std.Show, Copy)
 pub enum Unrun {
     Missing
     TimedOut
-    /// It exited with something other than zero.
     Exited { code: u8 }
-    /// A signal ended it.
     Killed
-    /// It wrote more than `MAX_OUTPUT` bytes.
     TooLong
     NotText
-    /// The rule that asked couldn't make sense of the answer.
     NotUnderstood
-    /// macOS wouldn't start it.
     NotStarted
 }
 
@@ -61,7 +47,6 @@ pub fn Unrun.words(why: Unrun) -> str {
 pub struct RunError { pub why: Unrun }
 
 pub shareable service Commands {
-    /// What the command prints, if it exits with zero.
     fn ask(q: Query) -> str fails { RunError }
 }
 
@@ -69,7 +54,6 @@ pub shareable service Commands {
 priv const TIMEOUT_NS: u64 = 60_000_000_000
 priv const MAX_OUTPUT: u64 = 16_777_216
 
-/// Runs the real tools.
 pub layer Commands.Live: Commands needs { std.sys.Process } {
     fn ask(q: Query) -> str fails { RunError } { run_fixed(q.fixed(), TIMEOUT_NS, MAX_OUTPUT)? }
 }

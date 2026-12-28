@@ -1,7 +1,3 @@
-/// Xcode DerivedData.
-///
-/// This is the example to copy for a new rule: a name check that is cheap, a proof that is read
-/// from the folder, and a claim that says what was seen.
 namespace bloodlet.rules.derived_data
 
 priv const DEFAULT_PLACE: str = "Library/Developer/Xcode/DerivedData"
@@ -38,7 +34,6 @@ priv fn judge_project(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Ans
     }
 }
 
-/// Folders Xcode shares between projects. Where they are is the proof.
 priv fn judge_shared_caches(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if folder.in_home() != .Some(DEFAULT_PLACE) { return .Pass }
     let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> = []
@@ -58,7 +53,6 @@ priv fn claim(move reason: str, last_used: Option<std.time.Timestamp>, move proj
     .Found([bloodlet.rules.Claim { kind: .DerivedData, target: .Folder, reason, unsure, last_used, project }])
 }
 
-/// The folder that holds the workspace, if the path says where that is.
 priv fn project_of(workspace: str) -> Option<str> {
     match try std.path.parent(workspace) {
         .Ok(dir) => if dir.is_empty() { .None } else { .Some(dir) },
@@ -70,7 +64,6 @@ priv fn in_default_place(folder: bloodlet.rules.Folder) -> bool {
     folder.in_home() == .Some("$DEFAULT_PLACE/${folder.name()}")
 }
 
-/// `<Name>-` followed by exactly 28 lowercase letters. `Name` may hold anything.
 priv fn has_project_name(name: str) -> bool {
     let n = name.len()
     if n < 30 || name.byte(n - 29) != '-' { return false }
@@ -81,7 +74,6 @@ priv fn has_project_name(name: str) -> bool {
     true
 }
 
-/// The text of the `<tag>` that follows `<key>NAME</key>` in an XML plist.
 priv fn plist_value(text: str, key: str, tag: str) -> Option<str> {
     let marker = "<key>$key</key>"
     let .Some(at) = (try text.find(marker)).ok() else { return .None }
@@ -96,7 +88,6 @@ priv fn plist_value(text: str, key: str, tag: str) -> Option<str> {
     .Some(unescape(value.to_owned()))
 }
 
-/// `&amp;` goes last, so `&amp;lt;` stays `&lt;`.
 priv fn unescape(s: str) -> str {
     s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
 }

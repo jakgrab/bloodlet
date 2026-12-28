@@ -1,17 +1,11 @@
-/// Folders that build tools and package managers make in a project, such as `node_modules` and
-/// `target`. A folder with that name is proof only when the file that tool needs is beside it.
 namespace bloodlet.rules.projects
 
 priv struct Row {
     folder: str
-    /// The plain file that must be beside the folder.
     proof: str
     kind: bloodlet.Kind
 }
 
-/// The first matching row wins. `build` is not claimed beside `package.json`, `CMakeLists.txt`,
-/// `setup.py` or `settings.gradle`, and `env` is left to `judge_python_env`: people keep their own
-/// files in those folders.
 priv const ROWS: [Row; 20] = [
     Row { folder: "node_modules", proof: "package.json", kind: .NodeModules },
     Row { folder: "target", proof: "Cargo.toml", kind: .RustTarget },
@@ -35,13 +29,10 @@ priv const ROWS: [Row; 20] = [
     Row { folder: "venv", proof: "setup.py", kind: .PythonEnv },
 ]
 
-/// Where a folder is decides how far to trust what is beside it.
 @derive(Copy)
 priv enum Place {
     Plain
-    /// Where apps keep their own files, so a claim there is only a guess.
     AppManaged
-    /// Inside an installed package or app, or the home folder itself.
     NotAProject
 }
 
@@ -53,7 +44,6 @@ pub fn rules() -> Vec<bloodlet.rules.Rule> {
     ]
 }
 
-/// A folder whose name and a file beside it say which tool made it.
 priv fn judge_beside(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Target>> = []
     for e in folder.entries {
@@ -70,7 +60,6 @@ priv fn judge_beside(folder: bloodlet.rules.Folder, _answers: bloodlet.rules.Ans
     if claims.is_empty() { .Pass } else { .Found(claims) }
 }
 
-/// `.next` beside a `package.json` that lists `next`.
 priv fn judge_next(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if !folder.has_folder(".next") || !folder.has_file("package.json") { return .Pass }
     let place = place_of(folder)
@@ -87,8 +76,6 @@ priv fn judge_next(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answer
     }
 }
 
-/// Any folder that holds the `pyvenv.cfg` Python writes into every environment. It is a guess
-/// because nothing says the project is beside it.
 priv fn judge_python_env(folder: bloodlet.rules.Folder, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
     if !folder.has_file("pyvenv.cfg") || !(place_of(folder) is .Plain) { return .Pass }
     let config = folder.at("pyvenv.cfg")
@@ -110,7 +97,6 @@ priv fn judge_python_env(folder: bloodlet.rules.Folder, answers: bloodlet.rules.
     }
 }
 
-/// A claim on `name` inside the project folder.
 priv fn claim(folder: bloodlet.rules.Folder, kind: bloodlet.Kind, name: str, seen: str, place: Place) -> bloodlet.rules.Claim<bloodlet.rules.Target> {
     let managed = place is .AppManaged
     bloodlet.rules.Claim {
@@ -141,8 +127,6 @@ priv fn app_managed(folder: bloodlet.rules.Folder) -> bool {
     false
 }
 
-/// Whether `next` is a key of `dependencies` or `devDependencies`. A document that doesn't parse
-/// lists nothing.
 priv fn lists_next(text: str) -> bool {
     for section in ["dependencies", "devDependencies"] {
         let found = try {
@@ -159,7 +143,6 @@ priv fn lists_next(text: str) -> bool {
     false
 }
 
-/// A line `home = <path>`, which every environment's `pyvenv.cfg` has.
 priv fn has_home_line(text: str) -> bool {
     for line in text.lines() {
         let l = line.trim()

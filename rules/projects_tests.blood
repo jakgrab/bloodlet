@@ -12,7 +12,6 @@ priv fn folder_at(path: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rule
     bloodlet.rules.Folder { path: path.clone(), home: HOME, entries, now: std.time.Timestamp { ns: 0 } }
 }
 
-/// A project folder with `proof` as a plain file and `name` as a folder.
 priv fn project_with(path: str, name: str, proof: str) -> bloodlet.rules.Folder {
     folder_at(path, [item(proof, .File), item(name, .Dir)])
 }
@@ -49,7 +48,6 @@ priv fn beside(f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Claim<bloodlet.ru
     claims_of(judge_beside(f, bloodlet.rules.Answers.new()))
 }
 
-/// The scanner's answer about the file `name` in `f`.
 priv fn told(f: bloodlet.rules.Folder, name: str, move reply: bloodlet.rules.Reply<str, bloodlet.Unread>) -> bloodlet.rules.Answers {
     let answers = bloodlet.rules.Answers.new()
     answers.texts.insert(f.at(name), reply)

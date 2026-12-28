@@ -1,4 +1,3 @@
-/// What the scanner does for rules that look at the whole scan, and for questions beyond one folder.
 namespace bloodlet.scan
 
 priv bundle Mem = { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory, bloodlet.Commands.NoTools }
@@ -13,14 +12,12 @@ priv fn kept(kind: bloodlet.Kind, path: str, reason: str) -> bloodlet.rules.Clai
 
 priv fn keep_nothing(_f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> { [] }
 
-/// Keeps each folder itself and everything in it, so every folder is kept twice.
 priv fn keep_all(f: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
     let out: Vec<bloodlet.rules.Target> = [.Folder]
     for e in f.entries { out.push(.Inside(e.name.clone())) }
     out
 }
 
-/// Claims every kept item as a report of what the rule saw.
 priv fn describe(seen: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
     for i in seen.items {
@@ -203,7 +200,6 @@ test "a whole-scan rule sees what earlier rules found" {
     }
 }
 
-/// Reports the answer to each question about a few paths.
 priv fn ask_around(_s: bloodlet.rules.Seen, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let paths = ["/other/f", "/other/link", "/link/f", "/other/cloud/f", "/other/missing", "other/f", "/other", "/other/big", "/other/other_dev"]
     if a.text(paths[0]) is .NotAsked {
@@ -277,7 +273,6 @@ test "a command that fails is reported once, however many rules and folders ask 
     }
 }
 
-/// Each round asks about a path it hasn't asked about, forever.
 priv fn never_done(_s: bloodlet.rules.Seen, a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let path = "/r/x"
     while !(a.look(path) is .NotAsked) { path.push("x") }

@@ -1,4 +1,3 @@
-/// `run_fixed` on programs every Mac has. The tools in `Query` are never run here.
 namespace bloodlet
 
 priv const SECOND: u64 = 1_000_000_000

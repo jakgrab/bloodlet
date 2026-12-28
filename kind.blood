@@ -1,12 +1,7 @@
-/// Everything Bloodlet can find, and the facts that hold for every finding of one kind.
-///
-/// `Kind.facts` is the only place these are written. Its match has no catch-all, so the compiler
-/// refuses a new `Kind` until every fact about it is filled in.
 namespace bloodlet
 
 @derive(std.Eq, std.Hash, std.Show, std.Variants, Copy)
 pub enum Kind {
-    // Any Mac
     AppCache
     OldLog
     CrashReport
@@ -18,12 +13,10 @@ pub enum Kind {
     DeviceBackup
     TrashContents
 
-    // Xcode
     DerivedData
     DeviceSupport
     XcodeArchive
 
-    // Project folders
     NodeModules
     RustTarget
     BuildFolder
@@ -33,7 +26,6 @@ pub enum Kind {
     NextBuild
     PythonEnv
 
-    // Package caches
     NpmCache
     PnpmStore
     YarnCache
@@ -50,24 +42,20 @@ pub enum Kind {
     HomebrewCache
     BloodCache
 
-    // Docker
     DockerImage
     DockerVolume
     DockerBuildCache
 
-    // Git: `rules/git.blood`, except worktrees
     GitWorktree
     BloatedRepository
     LfsObjects
     DuplicateClone
 
-    // AI coding tools: `rules/ai_tools.blood`
     AgentWorktree
     AgentSessionLog
     EditorWorkspaceStorage
     AiToolCache
 
-    // Machine learning: `rules/ml.blood`
     OllamaModel
     LmStudioModel
     HuggingFaceModel
@@ -75,7 +63,6 @@ pub enum Kind {
     CondaPackageCache
     TrainingCheckpoint
 
-    // Mobile: `rules/mobile.blood`
     SimulatorRuntime
     OrphanSimulator
     AndroidSystemImage
@@ -83,27 +70,19 @@ pub enum Kind {
     AndroidNdk
     AndroidBuildTools
 
-    // Test browsers: `rules/test_browsers.blood`
     OutdatedTestBrowser
     AbandonedTestBrowsers
 
-    // Toolchains: `rules/toolchains.blood`
     ToolchainVersion
     ToolchainDownload
 
-    // Hidden space: `rules/hidden_space.blood`
     ICloudCopy
 
-    // Everyday clutter: `rules/clutter.blood`
     MacosInstaller
     ScreenRecording
     UnpackedArchive
 }
 
-/// Whether a finding starts out selected.
-///
-/// `product.md` names a third class, Protected. It has no value here because a protected path never
-/// becomes a finding: `rules.is_protected` stops it.
 @derive(std.Eq, std.Show, Copy)
 pub enum Class {
     /// A tool rebuilds or downloads it again. Selected by default.
@@ -112,7 +91,6 @@ pub enum Class {
     Review
 }
 
-/// The program that owns some data, so only its own command may remove it.
 @derive(std.Eq, std.Show, Copy)
 pub enum Owner {
     Docker
@@ -134,29 +112,20 @@ pub enum Owner {
     ICloud
 }
 
-/// How a finding would be removed. Nothing in this package carries one out yet.
 @derive(std.Eq, std.Show, Copy)
 pub enum Action {
-    /// Move to the Trash. The default, and the only action undo covers.
     Trash
-    /// Remove for good.
     Delete
-    /// Ask the owning program. Also permanent.
     Tool(Owner)
 }
 
-/// How a removed item comes back.
 @derive(std.Eq, std.Show)
 pub enum Regrowth {
-    /// Built again on this Mac. `by` says what does it.
     Rebuilt { by: str }
-    /// Fetched again. `by` says what does it.
     Downloaded { by: str }
-    /// Nothing brings it back.
     Never
 }
 
-/// What is true of every finding of one kind.
 pub struct KindFacts {
     pub label: str
     pub class: Class
@@ -167,7 +136,6 @@ pub struct KindFacts {
     pub regrowth: Regrowth
 }
 
-/// The facts for `kind`, one arm each.
 pub fn Kind.facts(kind: Kind) -> KindFacts {
     match kind {
         .AppCache => KindFacts {

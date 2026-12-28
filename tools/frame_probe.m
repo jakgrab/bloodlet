@@ -1,7 +1,3 @@
-// Times every frame another program presents, without changing that program.
-// tools/measure.sh builds and injects it. It logs one CSV row per frame: GPU start and end, and
-// the time the frame reached the screen, all in seconds on one clock.
-//
 // PROBE_OUT     the CSV to write
 // PROBE_SCRIPT  steps such as "2.5 move 306 196; 3 mark hover; 6 mark -; 7 quit": seconds, then
 //               move/click at a point of the 1280x800 layout, mark (names the frames that follow),
@@ -108,7 +104,6 @@ __attribute__((constructor)) static void start(void) {
     present_was = (void *)method_getImplementation(m);
     class_replaceMethod(c, @selector(presentDrawable:), (IMP)present_now, method_getTypeEncoding(m));
     fprintf(out, "kind,frame,start,end,status\n");
-    // Kept in front, so another window can't cover it and stop it drawing halfway through a run.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ window().level = NSFloatingWindowLevel; });
     [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidChangeOcclusionStateNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         fprintf(out, "sight,,%.6f,%d,\n", CACurrentMediaTime() - t0, (int)(((NSWindow *)n.object).occlusionState & NSWindowOcclusionStateVisible) != 0);

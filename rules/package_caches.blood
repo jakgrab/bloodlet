@@ -1,5 +1,3 @@
-/// Package manager caches, claimed by where the tool documents them.
-///
 /// Whole tool folders such as `~/.npm`, `~/.cargo`, `~/.gradle`, `~/.pub-cache` and `~/Library/pnpm`
 /// are never claimed. Next to the caches they hold settings, credentials and installed commands.
 namespace bloodlet.rules.package_caches
@@ -7,19 +5,14 @@ namespace bloodlet.rules.package_caches
 priv enum Doubt {
     Never
     Always
-    /// Only with this folder directly inside. `note` is then added to the reason.
     WhenHas { folder: str, note: str }
 }
 
-/// A folder a tool documents, by its path inside the home folder.
 priv struct Place {
     path: str
     kind: bloodlet.Kind
-    /// What the tool keeps there, after "where".
     holds: str
-    /// A sentence added to the reason whatever is seen. Empty for none.
     extra: str = ""
-    /// When the place doesn't prove that everything in it can go.
     doubt: Doubt = .Never
 }
 
@@ -42,7 +35,6 @@ priv const PLACES: [Place; 18] = [
     Place { path: "Library/Caches/pip", kind: .PipCache, holds: "pip keeps packages it downloads" },
     Place { path: ".cache/uv", kind: .UvCache, holds: "uv keeps packages it downloads" },
     Place { path: ".gradle/caches", kind: .GradleCache, holds: "Gradle keeps what it downloads" },
-    // Maven also installs the projects it builds here, and a download can't bring those back.
     Place {
         path: ".m2/repository", kind: .MavenRepository, holds: "Maven keeps packages it downloads",
         extra: "It can also hold what mvn install built on this Mac, which can't be downloaded again", doubt: .Always,
@@ -104,7 +96,6 @@ priv fn judge_pnpm_store(folder: bloodlet.rules.Folder, _answers: bloodlet.rules
     .Found([bloodlet.rules.Claim { kind: .PnpmStore, target: .Folder, reason, unsure: unknown is .Some(_) }])
 }
 
-/// `v` and one or more digits.
 priv fn is_version(name: str) -> bool {
     if !name.starts_with("v") || name.len() < 2 { return false }
     for i in 1..name.len() {
