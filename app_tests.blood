@@ -294,3 +294,44 @@ test "the not scanned list has a first row of its own and scrolls to the last" {
     assert long.list_rows() == 21
     assert long.scroll == 390.0
 }
+
+priv fn npm_at_5_docker_at_3() -> bloodlet.organs.Layout {
+    bloodlet.organs.Layout { slots: [
+        bloodlet.organs.Slot { key: "tool:Docker", name: "Docker", place: 3 },
+        bloodlet.organs.Slot { key: "tool:npm", name: "npm", place: 5 },
+    ] }
+}
+
+priv fn with_skip(r: bloodlet.scan.Report) -> bloodlet.scan.Report {
+    let out = r.clone()
+    out.skipped.push(.Path { path: "/h/blocked", why: .Denied })
+    out
+}
+
+priv fn npm_and_docker() -> bloodlet.scan.Report {
+    report([finding(.NpmCache, .Regrows, "/h/npm", 500), finding(.DockerVolume, .Review, "/h/vol", 400)])
+}
+
+priv fn home_scan(remembered: bloodlet.organs.Layout, r: bloodlet.scan.Report) -> App {
+    let a = scan_of("/h", remembered)
+    a.finish(r.clone())
+    a
+}
+
+priv fn saved_then_next(first: bloodlet.scan.Report) -> str {
+    let a = home_scan(npm_at_5_docker_at_3(), first)
+    let next = home_scan(a.settled ?? bloodlet.organs.Layout.empty(), npm_and_docker())
+    "saved: ${saves(a)}; next: ${saves(next)}"
+}
+
+test "a home scan that shows no organs leaves the saved places as they were" {
+    let kept = "saved: 3 tool:Docker, 5 tool:npm; next: 3 tool:Docker, 5 tool:npm"
+    assert saved_then_next(report([])) == kept
+    assert saved_then_next(with_skip(report([]))) == kept
+    assert saved_then_next(report([finding(.NpmCache, .Regrows, "/h/npm", 0)])) == kept
+}
+
+test "an organ missing from a scan that skipped something returns to its place" {
+    let npm = report([finding(.NpmCache, .Regrows, "/h/npm", 500)])
+    assert saved_then_next(with_skip(npm)) == "saved: 3 tool:Docker, 5 tool:npm; next: 3 tool:Docker, 5 tool:npm"
+}
