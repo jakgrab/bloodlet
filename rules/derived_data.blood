@@ -1,0 +1,101 @@
+/// Xcode DerivedData.
+///
+/// This is the example to copy for a new rule: a name check that is cheap, a proof that is read
+/// from the folder, and a claim that says what was seen.
+namespace bloodlet.rules.derived_data
+
+priv const DEFAULT_PLACE: str = "Library/Developer/Xcode/DerivedData"
+priv const SHARED_CACHES: [str; 4] = ["ModuleCache.noindex", "SDKStatCaches.noindex", "CompilationCache.noindex", "SymbolCache.noindex"]
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> {
+    [
+        bloodlet.rules.Rule { name: "derived_data.project", judge: judge_project },
+        bloodlet.rules.Rule { name: "derived_data.shared_caches", judge: judge_shared_caches },
+    ]
+}
+
+/// A project folder: `<Name>-` and 28 letters, with an `info.plist` that names the workspace.
+/// Xcode lets people move DerivedData, so the place doesn't matter when the plist is readable.
+priv fn judge_project(folder: bloodlet.rules.Folder, proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+    if !has_project_name(folder.name()) || !folder.has_file("info.plist") { return .Pass }
+    match proof {
+        .NotRead => .Read("info.plist"),
+        .Unreadable => if in_default_place(folder) {
+            claim("Its name looks like Xcode's and it is in Xcode's DerivedData folder, but its info.plist can't be read", .None, .None, true)
+        } else {
+            .Pass
+        },
+        .Text(text) => match plist_value(text, "WorkspacePath", "string") {
+            .Some(workspace) => claim(
+                "Its info.plist says Xcode made it for $workspace",
+                plist_value(text, "LastAccessedDate", "date").and_then { move d => (try std.time.parse_rfc3339(d)).ok() },
+                project_of(workspace),
+                false,
+            ),
+            .None => .Pass,
+        },
+    }
+}
+
+/// Folders Xcode shares between projects. Where they are is the proof.
+priv fn judge_shared_caches(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+    if folder.in_home() != .Some(DEFAULT_PLACE) { return .Pass }
+    let claims: Vec<bloodlet.rules.Claim> = []
+    for name in SHARED_CACHES {
+        if folder.has_folder(name) {
+            claims.push(bloodlet.rules.Claim {
+                kind: .DerivedData,
+                target: .Inside(name.clone()),
+                reason: "It is $name in Xcode's DerivedData folder, where Xcode keeps caches shared by all projects",
+            })
+        }
+    }
+    if claims.is_empty() { .Pass } else { .Found(claims) }
+}
+
+priv fn claim(move reason: str, last_used: Option<std.time.Timestamp>, move project: Option<str>, unsure: bool) -> bloodlet.rules.Verdict {
+    .Found([bloodlet.rules.Claim { kind: .DerivedData, reason, unsure, last_used, project }])
+}
+
+/// The folder that holds the workspace, if the path says where that is.
+priv fn project_of(workspace: str) -> Option<str> {
+    match try std.path.parent(workspace) {
+        .Ok(dir) => if dir.is_empty() { .None } else { .Some(dir) },
+        .Err(_) => .None,
+    }
+}
+
+priv fn in_default_place(folder: bloodlet.rules.Folder) -> bool {
+    folder.in_home() == .Some("$DEFAULT_PLACE/${folder.name()}")
+}
+
+/// `<Name>-` followed by exactly 28 lowercase letters. `Name` may hold anything.
+priv fn has_project_name(name: str) -> bool {
+    let n = name.len()
+    if n < 30 || name.byte(n - 29) != '-' { return false }
+    for i in n - 28..n {
+        let c = name.byte(i)
+        if c < 'a' || c > 'z' { return false }
+    }
+    true
+}
+
+/// The text of the `<tag>` that follows `<key>NAME</key>` in an XML plist.
+priv fn plist_value(text: str, key: str, tag: str) -> Option<str> {
+    let marker = "<key>$key</key>"
+    let .Some(at) = (try text.find(marker)).ok() else { return .None }
+    let after: view str = text[at + marker.len()..]
+    let open = "<$tag>"
+    let rest = after.trim()
+    if !rest.starts_with(open) { return .None }
+    let body: view str = rest[open.len()..]
+    let .Some(close) = (try body.find("</$tag>")).ok() else { return .None }
+    if close == 0 { return .None }
+    let value: view str = body[..close]
+    .Some(unescape(value.to_owned()))
+}
+
+/// `&amp;` goes last, so `&amp;lt;` stays `&lt;`.
+priv fn unescape(s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+}

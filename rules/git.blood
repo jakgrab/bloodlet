@@ -1,0 +1,4 @@
+/// Git repositories. Report only. The plan is in `features/scan-git.md`.
+namespace bloodlet.rules.git
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

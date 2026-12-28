@@ -1,0 +1,100 @@
+/// The scanner on the real disk, in a folder each test makes and removes.
+namespace bloodlet.scan
+
+priv bundle Real = { std.sys.Host, std.os.Libc, walk.DarwinBulkSys, bloodlet.Disk.Live }
+
+priv fn put(path: str, len: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, Vec.filled(len, 0u8))?
+}
+
+/// What `Disk.look` says each path uses, added up.
+priv fn blocks_of(paths: Vec<str>) -> u64 needs { bloodlet.Disk } fails { bloodlet.ReadError } {
+    let sum: u64 = 0
+    for p in paths { sum += bloodlet.Disk.look(p)?.allocated }
+    sum
+}
+
+test "a folder nobody may open is reported as denied and not counted" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-scan")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        put("$root/a", 10_000)?
+        put("$root/locked/secret", 20_000)?
+        let held = std.os.DirFd.open_dir("$root/locked")?
+        defer std.os.DirFd.close_quiet(move held)
+        std.os.fchmod(held.raw_fd(), 0)?
+        let result = try scan(root, root)
+        std.os.fchmod(held.raw_fd(), 0o755)?
+        let known = blocks_of([root.clone(), "$root/a", "$root/locked"])?
+        let r = result?
+        assert r.skipped.len() == 1
+        assert r.skipped[0].path == "$root/locked"
+        assert r.skipped[0].why == .Denied
+        assert r.total == known
+        assert r.total > 0
+    }
+}
+
+test "a symlink to a folder is counted as a link and not entered" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-scan")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        put("$root/real/big", 100_000)?
+        std.sys.Fs.symlink("$root/real", "$root/link")?
+        let result = try scan(root, root)
+        let known = blocks_of([root.clone(), "$root/real", "$root/real/big", "$root/link"])?
+        let r = result?
+        assert r.total == known
+        assert r.skipped.is_empty()
+    }
+}
+
+test "a root that is a symlink is refused" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-scan")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        put("$root/real/x", 1)?
+        std.sys.Fs.symlink("$root/real", "$root/link")?
+        let result = try scan("$root/link", root)
+        assert result.err() == .Some(bloodlet.ReadError { why: .Symlink })
+    }
+}
+
+test "a hard link is counted once on the real disk" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-scan")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        put("$root/a", 50_000)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$root/a"), std.path.OsPath.from_str("$root/b"))?
+        let result = try scan(root, root)
+        let known = blocks_of([root.clone(), "$root/a"])?
+        assert result?.total == known
+    }
+}
+
+test "the DerivedData rule reads a real info.plist and ignores a decoy" {
+    provide { Real } {
+        let t = std.r#test.TempDir.with_prefix("bloodlet-scan")?
+        let root = t.path()
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dd = "$root/Library/Developer/Xcode/DerivedData"
+        let name = "abcdefghijklmnopqrstuvwxyzab"
+        std.sys.Fs.make_dir_all("$dd/App-$name")?
+        std.sys.write_text("$dd/App-$name/info.plist", "<key>WorkspacePath</key>\n\t<string>/Users/x/App/App.xcodeproj</string>")?
+        put("$dd/App-$name/Build/obj", 30_000)?
+        put("$dd/Fake-$name/Build/obj", 30_000)?
+        std.sys.Fs.make_dir_all("$dd/Linked-$name")?
+        std.sys.Fs.symlink("$dd/App-$name/info.plist", "$dd/Linked-$name/info.plist")?
+        let result = try scan(root, root)
+        let r = result?
+        assert r.findings.len() == 1
+        assert path_of(r.findings[0]) == "$dd/App-$name"
+        assert r.findings[0].project == .Some("/Users/x/App")
+        assert r.findings[0].class == .Regrows
+    }
+}

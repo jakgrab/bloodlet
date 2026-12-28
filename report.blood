@@ -1,0 +1,118 @@
+/// A scan as plain text, for the terminal.
+namespace bloodlet.report
+
+priv const UNITS: [str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"]
+priv const HEX: str = "0123456789abcdef"
+
+pub fn render(r: bloodlet.scan.Report) -> str {
+    let out = "Scanned ${escape(r.root)}\n"
+    let found: u64 = 0
+    for f in r.findings {
+        out.push("\n")
+        out.push(finding_text(f))
+        found += f.allocated
+    }
+    out.push("\nFindings: ${r.findings.len()}, ${bytes_text(found)}\n")
+    out.push("Total: ${bytes_text(r.total)}\n")
+    if !r.skipped.is_empty() {
+        out.push("\nNot scanned: ${r.skipped.len()}\n")
+        for s in r.skipped {
+            out.push("  ${escape(s.path)}: ${s.why.words()}\n")
+        }
+        out.push("They are missing from the total, so the real size is larger.\n")
+    }
+    out
+}
+
+priv fn finding_text(f: bloodlet.Finding) -> str {
+    let facts = f.kind.facts()
+    let size = "${human(f.allocated)} (${f.allocated} bytes)"
+    let size = if f.unread > 0 { "at least $size" } else { size }
+    let out = "$size  ${facts.label}  [${class_text(f.class)}]\n"
+    out.push("  ${place_text(f.place)}\n")
+    out.push("  ${escape(f.reason)}\n")
+    out.push("  Made by: ${facts.made_by}\n")
+    out.push("  If removed: ${facts.if_removed}\n")
+    out.push("  Comes back: ${regrowth_text(facts.regrowth)}\n")
+    if f.last_used is .Some(t) { out.push("  Last used: ${std.time.format_rfc3339(t)[..10]}\n") }
+    if f.project is .Some(p) { out.push("  Project: ${escape(p)}\n") }
+    if f.unread > 0 { out.push("  At least this size: ${things(f.unread)} inside were not read. See Not scanned.\n") }
+    if facts.action is .None { out.push("  Report only: Bloodlet never offers to remove this.\n") }
+    out
+}
+
+priv fn class_text(c: bloodlet.Class) -> str {
+    match c {
+        .Regrows => "Regrows",
+        .Review => "Review",
+    }
+}
+
+priv fn things(n: u64) -> str { if n == 1 { "1 thing" } else { "$n things" } }
+
+priv fn place_text(p: bloodlet.Place) -> str {
+    match p {
+        .Path { path, .. } => escape(path),
+        .Owned { owner, name } => "${escape(name)} (kept by ${owner})",
+    }
+}
+
+priv fn regrowth_text(r: bloodlet.Regrowth) -> str {
+    match r {
+        .Rebuilt { by } => "Built again by $by",
+        .Downloaded { by } => "Downloaded again by $by",
+        .Never => "Never. Nothing brings it back",
+    }
+}
+
+priv fn bytes_text(n: u64) -> str { "$n bytes (${human(n)})" }
+
+/// Decimal units, as Finder shows them: 1 GB is 1,000,000,000 bytes.
+pub fn human(bytes: u64) -> str {
+    let scale: u64 = 1
+    let unit: u64 = 0
+    while bytes / scale >= 1000 && unit < 5 {
+        scale *= 1000
+        unit += 1
+    }
+    if unit == 0 { return "$bytes B" }
+    let whole = bytes / scale
+    let tenths = (bytes % scale * 10 + scale / 2) / scale
+    if tenths == 10 {
+        whole += 1
+        tenths = 0
+    }
+    if whole == 1000 && unit < 5 { return "1.0 ${UNITS[unit + 1]}" }
+    "${whole}.${tenths} ${UNITS[unit]}"
+}
+
+/// `s` with control characters written out, so a file name can't send commands to the terminal.
+pub fn escape(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    let n = s.len()
+    while at < n {
+        let b = s.byte(at)
+        let c1 = b == 0xC2 && at + 1 < n && s.byte(at + 1) >= 0x80 && s.byte(at + 1) < 0xA0
+        if b >= ' ' && b != 0x7F && !c1 {
+            at += 1
+            continue
+        }
+        out.push(s[from..at])
+        if c1 {
+            out.push("\\u{${hex(s.byte(at + 1))}}")
+            at += 2
+        } else {
+            out.push("\\x${hex(b)}")
+            at += 1
+        }
+        from = at
+    }
+    out.push(s[from..])
+    out
+}
+
+priv fn hex(b: u8) -> str {
+    "${HEX[b.to_u64() / 16..b.to_u64() / 16 + 1]}${HEX[b.to_u64() % 16..b.to_u64() % 16 + 1]}"
+}

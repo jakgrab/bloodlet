@@ -1,0 +1,61 @@
+namespace bloodlet.rules
+
+priv const HOME: str = "/Users/x"
+
+priv fn entry(name: str, kind: std.sys.FileKind) -> bloodlet.Entry {
+    bloodlet.Entry { name: name.clone(), kind, id: std.sys.FileId { dev: 1, low: 1 }, modified: std.time.Timestamp { ns: 0 } }
+}
+
+test "protected paths" {
+    let protected = [
+        "/", "/Users", HOME,
+        "/System", "/System/Library/Fonts", "/bin/ls", "/sbin", "/usr", "/usr/bin/env", "/usr/locale", "/etc", "/etc/hosts", "/private/etc/hosts",
+        "/Library/Keychains", "/Library/Keychains/System.keychain",
+        // Folders that hold a protected one.
+        "/Library", "/private", "/Users/x/Library",
+        "/Users/x/Library/Keychains", "/Users/x/Library/Mail/V10", "/Users/x/Library/Messages",
+        "/Users/x/code/app/.git", "/Users/x/code/app/.git/objects/pack", "/Volumes/Disk/repo/.git",
+        "/Users/x/Pictures/Photos Library.photoslibrary", "/Users/x/Pictures/Photos Library.photoslibrary/database",
+        "/Users/x/Pictures/Old.photolibrary/Masters",
+    ]
+    for path in protected {
+        assert is_protected(path, HOME)
+    }
+}
+
+test "paths that are not protected" {
+    let open = [
+        "/Users/x/Library/Caches", "/Users/x/Library/Developer/Xcode/DerivedData", "/Users/x/Documents/notes.txt",
+        "/Users/xy", "/Users/xy/Library/Mail", "/Users/x/Library/Mailroom", "/Users/x/Library/Keychains2",
+        "/usr/local", "/usr/local/bin/tool", "/System2", "/binary", "/etc2", "/tmp/x", "/private/tmp/x",
+        "/Users/x/code/app/.gitignore", "/Users/x/code/app/.github/workflows", "/Users/x/code/app.git/objects",
+        "/Volumes/Disk/Library/Keychains",
+    ]
+    for path in open {
+        assert !is_protected(path, HOME)
+    }
+}
+
+priv fn at(path: str) -> Folder {
+    Folder { path: path.clone(), home: HOME, entries: [] }
+}
+
+test "a folder says where it is inside the home folder" {
+    assert at("/Users/x/Library/Caches").in_home() == .Some("Library/Caches")
+    assert at("/Users/x/a").in_home() == .Some("a")
+    assert at(HOME).in_home() == .None
+    assert at("/Users/xy/a").in_home() == .None
+    assert at("/Volumes/Disk/Users/x/a").in_home() == .None
+}
+
+test "a folder knows its name and what is directly in it" {
+    let f = Folder { path: "/Users/x/Library", home: HOME, entries: [entry("a.txt", .File), entry("sub", .Dir), entry("link", .Symlink)] }
+    assert f.name() == "Library"
+    assert f.has_file("a.txt")
+    assert !f.has_file("sub")
+    assert !f.has_file("link")
+    assert f.has_folder("sub")
+    assert !f.has_folder("a.txt")
+    assert !f.has_folder("link")
+    assert !f.has_file("missing")
+}

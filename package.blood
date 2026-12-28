@@ -3,4 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloodlet.main"
     toolchain: "0.0.23"
+    // Opens and stats folders without following links. The bulk read itself is `walk`'s.
+    ffi: Ffi {}
+    deps: [Dep { name: "walk", source: .Blood, caps: [.Env, .Fs], allow_ffi: true }]
 }

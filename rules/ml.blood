@@ -1,0 +1,4 @@
+/// Machine learning. The plan is in `features/scan-ml.md`.
+namespace bloodlet.rules.ml
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> { [] }

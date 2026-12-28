@@ -1,0 +1,113 @@
+/// Rules decide what a folder is. They are pure: the scanner does all the reading.
+///
+/// To add one, see `rules/README.md`.
+namespace bloodlet.rules
+
+/// A folder as a rule sees it: its path and what is directly inside.
+pub struct Folder {
+    /// Absolute, with no symlinks and no trailing slash.
+    pub path: str
+    /// The user's home folder, in the same form.
+    pub home: str
+    pub entries: Vec<bloodlet.Entry>
+}
+
+pub fn Folder.name(f: Folder) -> str { std.path.file_name(f.path) ?? "" }
+
+/// Where the folder is inside the home folder, such as `Library/Caches`. `.None` outside it.
+pub fn Folder.in_home(f: Folder) -> Option<str> {
+    let prefix = "${f.home}/"
+    if !f.path.starts_with(prefix) { return .None }
+    let rest: view str = f.path[prefix.len()..]
+    .Some(rest.to_owned())
+}
+
+pub fn Folder.has_file(f: Folder, name: str) -> bool {
+    f.entries.any { e => e.is_file() && e.name == name }
+}
+
+pub fn Folder.has_folder(f: Folder, name: str) -> bool {
+    f.entries.any { e => e.is_dir() && e.name == name }
+}
+
+/// The one small file a rule asked to read.
+pub enum Proof {
+    /// The rule hasn't asked yet.
+    NotRead
+    /// It was missing, too large, not text, or not readable.
+    Unreadable
+    Text(str)
+}
+
+pub enum Target {
+    /// The folder being judged.
+    Folder
+    /// One file or folder directly inside it, by name.
+    Inside(str)
+}
+
+/// A rule's statement that `target` is a `kind`.
+pub struct Claim {
+    pub kind: bloodlet.Kind
+    pub target: Target = .Folder
+    /// The proof, in one sentence. Say what you saw, not what the kind is.
+    pub reason: str
+    /// Set it when the proof is incomplete. The finding is then never selected by default. There
+    /// is no way to go the other way and select a `Review` kind.
+    pub unsure: bool = false
+    pub last_used: Option<std.time.Timestamp> = .None
+    pub project: Option<str> = .None
+}
+
+pub enum Verdict {
+    /// Not mine.
+    Pass
+    /// Read this file, directly inside the folder, and ask me again. Works once per folder.
+    Read(str)
+    /// The scanner doesn't judge anything inside what is claimed, so findings never overlap.
+    Found(Vec<Claim>)
+}
+
+pub struct Rule {
+    pub name: str
+    pub judge: fn(Folder, Proof) -> Verdict
+}
+
+/// Every rule, in order. When two claim the same thing, the first wins.
+pub fn all() -> Vec<Rule> {
+    let rules: Vec<Rule> = []
+    rules.append_move(bloodlet.rules.derived_data.rules())
+    rules.append_move(bloodlet.rules.ai_tools.rules())
+    rules.append_move(bloodlet.rules.clutter.rules())
+    rules.append_move(bloodlet.rules.git.rules())
+    rules.append_move(bloodlet.rules.hidden_space.rules())
+    rules.append_move(bloodlet.rules.ml.rules())
+    rules.append_move(bloodlet.rules.mobile.rules())
+    rules.append_move(bloodlet.rules.test_browsers.rules())
+    rules.append_move(bloodlet.rules.toolchains.rules())
+    rules
+}
+
+/// Whether `path` must never be offered, whatever a rule says about it (safety rule 6).
+///
+/// The scanner drops a claim on a protected path unless its kind has no action, so a report-only
+/// rule can still measure a repository's `.git`.
+pub fn is_protected(path: str, home: str) -> bool {
+    // The home folder and everything above it.
+    if path == "/" || path == home || home.starts_with("$path/") { return true }
+    for root in ["/System", "/bin", "/sbin", "/usr", "/etc", "/private/etc", "/Library/Keychains"] {
+        if overlaps(path, root) && !is_at_or_in(path, "/usr/local") { return true }
+    }
+    for rest in ["Library/Keychains", "Library/Mail", "Library/Messages"] {
+        if overlaps(path, "$home/$rest") { return true }
+    }
+    for part in path.split("/") {
+        if part == ".git" || part.ends_with(".photoslibrary") || part.ends_with(".photolibrary") { return true }
+    }
+    false
+}
+
+/// Whether either path holds the other: removing a folder also removes what is protected in it.
+priv fn overlaps(a: str, b: str) -> bool { is_at_or_in(a, b) || is_at_or_in(b, a) }
+
+priv fn is_at_or_in(path: str, root: str) -> bool { path == root || path.starts_with("$root/") }

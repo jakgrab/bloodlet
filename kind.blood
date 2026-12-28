@@ -1,0 +1,578 @@
+/// Everything Bloodlet can find, and the facts that hold for every finding of one kind.
+///
+/// `Kind.facts` is the only place these are written. Its match has no catch-all, so the compiler
+/// refuses a new `Kind` until every fact about it is filled in.
+namespace bloodlet
+
+@derive(std.Eq, std.Hash, std.Show, std.Variants, Copy)
+pub enum Kind {
+    // Any Mac
+    AppCache
+    OldLog
+    CrashReport
+    LargeFile
+    UnopenedFile
+    DownloadedInstaller
+    AppLeftover
+    DuplicateFile
+    DeviceBackup
+    TrashContents
+
+    // Xcode
+    DerivedData
+    DeviceSupport
+    XcodeArchive
+
+    // Project folders
+    NodeModules
+    RustTarget
+    BuildFolder
+    GradleProjectCache
+    Pods
+    DartTool
+    NextBuild
+    PythonEnv
+
+    // Package caches
+    NpmCache
+    PnpmStore
+    YarnCache
+    BunCache
+    CargoCache
+    GoCache
+    PipCache
+    UvCache
+    GradleCache
+    MavenRepository
+    CocoaPodsCache
+    PubCache
+    HomebrewCache
+    BloodCache
+
+    // Docker
+    DockerImage
+    DockerVolume
+    DockerBuildCache
+
+    // Git: `rules/git.blood`, except worktrees
+    GitWorktree
+    BloatedRepository
+    LfsObjects
+    DuplicateClone
+
+    // AI coding tools: `rules/ai_tools.blood`
+    AgentWorktree
+    AgentSessionLog
+    EditorWorkspaceStorage
+    AiToolCache
+
+    // Machine learning: `rules/ml.blood`, except single-app model stores
+    OllamaModel
+    LmStudioModel
+    HuggingFaceModel
+    DuplicateModel
+    CondaEnv
+    CondaPackageCache
+    TrainingCheckpoint
+
+    // Mobile: `rules/mobile.blood`
+    SimulatorRuntime
+    OrphanSimulator
+    AndroidSystemImage
+    AndroidEmulator
+    AndroidNdk
+    AndroidBuildTools
+
+    // Test browsers: `rules/test_browsers.blood`
+    OutdatedTestBrowser
+    AbandonedTestBrowsers
+
+    // Toolchains: `rules/toolchains.blood`
+    ToolchainVersion
+    ToolchainDownload
+
+    // Hidden space: `rules/hidden_space.blood`
+    LocalSnapshot
+    ICloudCopy
+
+    // Everyday clutter: `rules/clutter.blood`
+    MacosInstaller
+    ScreenRecording
+    UnpackedArchive
+}
+
+/// Whether a finding starts out selected.
+///
+/// `product.md` names a third class, Protected. It has no value here because a protected path never
+/// becomes a finding: `rules.is_protected` stops it.
+@derive(std.Eq, std.Show, Copy)
+pub enum Class {
+    /// A tool rebuilds or downloads it again. Selected by default.
+    Regrows
+    /// May hold something you want. Never selected by default.
+    Review
+}
+
+/// The program that owns some data, so only its own command may remove it.
+@derive(std.Eq, std.Show, Copy)
+pub enum Owner {
+    Docker
+    Simctl
+    Homebrew
+    Blood
+    Git
+    Ollama
+    Conda
+    SdkManager
+    AvdManager
+    VersionManager
+    TimeMachine
+    ICloud
+}
+
+/// How a finding would be removed. Nothing in this package carries one out yet.
+@derive(std.Eq, std.Show, Copy)
+pub enum Action {
+    /// Move to the Trash. The default, and the only action undo covers.
+    Trash
+    /// Remove for good.
+    Delete
+    /// Ask the owning program. Also permanent.
+    Tool(Owner)
+}
+
+/// How a removed item comes back.
+@derive(std.Eq, std.Show)
+pub enum Regrowth {
+    /// Built again on this Mac. `by` says what does it.
+    Rebuilt { by: str }
+    /// Fetched again. `by` says what does it.
+    Downloaded { by: str }
+    /// Nothing brings it back.
+    Never
+}
+
+/// What is true of every finding of one kind.
+pub struct KindFacts {
+    pub label: str
+    pub class: Class
+    /// `.None` means Bloodlet reports it but never offers to remove it.
+    pub action: Option<Action>
+    pub made_by: str
+    pub if_removed: str
+    pub regrowth: Regrowth
+}
+
+/// The facts for `kind`, one arm each.
+pub fn Kind.facts(kind: Kind) -> KindFacts {
+    match kind {
+        .AppCache => KindFacts {
+            label: "App cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "An app, to avoid repeating work",
+            if_removed: "The app may start slowly once",
+            regrowth: .Rebuilt { by: "the app, as you use it" },
+        },
+        .OldLog => KindFacts {
+            label: "Old logs", class: .Regrows, action: .Some(.Trash),
+            made_by: "Apps and macOS, recording what they did",
+            if_removed: "The history in those logs is gone",
+            regrowth: .Rebuilt { by: "the app writes new logs. Old entries don't return" },
+        },
+        .CrashReport => KindFacts {
+            label: "Crash reports", class: .Regrows, action: .Some(.Trash),
+            made_by: "macOS, when an app crashed",
+            if_removed: "You can't send those reports to a developer",
+            regrowth: .Rebuilt { by: "macOS writes one for each new crash. Old ones don't return" },
+        },
+        .LargeFile => KindFacts {
+            label: "Large file", class: .Review, action: .Some(.Trash),
+            made_by: "You, or an app you used",
+            if_removed: "The file is gone",
+            regrowth: .Never,
+        },
+        .UnopenedFile => KindFacts {
+            label: "File unopened for a long time", class: .Review, action: .Some(.Trash),
+            made_by: "You, or an app you used",
+            if_removed: "The file is gone",
+            regrowth: .Never,
+        },
+        .DownloadedInstaller => KindFacts {
+            label: "Downloaded installer", class: .Review, action: .Some(.Trash),
+            made_by: "You, by downloading an app",
+            if_removed: "Installed apps keep working",
+            regrowth: .Downloaded { by: "you, from where you got it, if it's still there" },
+        },
+        .AppLeftover => KindFacts {
+            label: "Left behind by a removed app", class: .Review, action: .Some(.Trash),
+            made_by: "An app that is no longer installed",
+            if_removed: "Its settings and data are gone if you reinstall it",
+            regrowth: .Never,
+        },
+        .DuplicateFile => KindFacts {
+            label: "Exact duplicate", class: .Review, action: .Some(.Trash),
+            made_by: "A copy of another file",
+            if_removed: "The other copy stays",
+            regrowth: .Never,
+        },
+        .DeviceBackup => KindFacts {
+            label: "iPhone or iPad backup", class: .Review, action: .Some(.Trash),
+            made_by: "Finder, when it backed up a device",
+            if_removed: "You can't restore a device from this backup",
+            regrowth: .Never,
+        },
+        .TrashContents => KindFacts {
+            label: "Trash", class: .Review, action: .Some(.Delete),
+            made_by: "You, by moving items to the Trash",
+            if_removed: "The items can't be put back",
+            regrowth: .Never,
+        },
+        .DerivedData => KindFacts {
+            label: "Xcode DerivedData", class: .Regrows, action: .Some(.Trash),
+            made_by: "Xcode, when it built or indexed a project",
+            if_removed: "The next build and index start from nothing",
+            regrowth: .Rebuilt { by: "Xcode, the next time you open and build the project" },
+        },
+        .DeviceSupport => KindFacts {
+            label: "Xcode device support", class: .Regrows, action: .Some(.Trash),
+            made_by: "Xcode, when you connected a device",
+            if_removed: "Debugging on that iOS version waits for the files again",
+            regrowth: .Rebuilt { by: "Xcode, copied from the device when you connect it" },
+        },
+        .XcodeArchive => KindFacts {
+            label: "Xcode archive", class: .Review, action: .Some(.Trash),
+            made_by: "Xcode, when you archived an app",
+            if_removed: "You lose the symbols for crash reports from that build",
+            regrowth: .Never,
+        },
+        .NodeModules => KindFacts {
+            label: "node_modules", class: .Regrows, action: .Some(.Trash),
+            made_by: "npm, pnpm, Yarn or Bun, from package.json",
+            if_removed: "The project won't run until you install again",
+            regrowth: .Downloaded { by: "your package manager's install command" },
+        },
+        .RustTarget => KindFacts {
+            label: "Rust target folder", class: .Regrows, action: .Some(.Trash),
+            made_by: "Cargo, when it built the project",
+            if_removed: "The next build starts from nothing",
+            regrowth: .Rebuilt { by: "cargo build" },
+        },
+        .BuildFolder => KindFacts {
+            label: "Build folder", class: .Regrows, action: .Some(.Trash),
+            made_by: "The project's build tool",
+            if_removed: "The next build starts from nothing",
+            regrowth: .Rebuilt { by: "the project's build tool" },
+        },
+        .GradleProjectCache => KindFacts {
+            label: "Gradle project cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Gradle, when it built the project",
+            if_removed: "The next build is slower",
+            regrowth: .Rebuilt { by: "Gradle, on the next build" },
+        },
+        .Pods => KindFacts {
+            label: "CocoaPods folder", class: .Regrows, action: .Some(.Trash),
+            made_by: "CocoaPods, from the Podfile",
+            if_removed: "The project won't build until you install again",
+            regrowth: .Downloaded { by: "pod install" },
+        },
+        .DartTool => KindFacts {
+            label: "Dart tool folder", class: .Regrows, action: .Some(.Trash),
+            made_by: "Dart or Flutter",
+            if_removed: "The project won't build until you get packages again",
+            regrowth: .Rebuilt { by: "dart pub get or flutter pub get" },
+        },
+        .NextBuild => KindFacts {
+            label: "Next.js build", class: .Regrows, action: .Some(.Trash),
+            made_by: "Next.js, when it built the site",
+            if_removed: "The next build starts from nothing",
+            regrowth: .Rebuilt { by: "next build or next dev" },
+        },
+        .PythonEnv => KindFacts {
+            label: "Python virtual environment", class: .Regrows, action: .Some(.Trash),
+            made_by: "venv, virtualenv or uv",
+            if_removed: "The project won't run until you make it again",
+            regrowth: .Downloaded { by: "a new environment and the project's requirements" },
+        },
+        .NpmCache => KindFacts {
+            label: "npm cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "npm, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "npm, on the next install" },
+        },
+        .PnpmStore => KindFacts {
+            label: "pnpm store", class: .Regrows, action: .Some(.Trash),
+            made_by: "pnpm, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "pnpm, on the next install" },
+        },
+        .YarnCache => KindFacts {
+            label: "Yarn cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Yarn, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Yarn, on the next install" },
+        },
+        .BunCache => KindFacts {
+            label: "Bun cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Bun, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Bun, on the next install" },
+        },
+        .CargoCache => KindFacts {
+            label: "Cargo cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Cargo, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Cargo, on the next install" },
+        },
+        .GoCache => KindFacts {
+            label: "Go caches", class: .Regrows, action: .Some(.Trash),
+            made_by: "Go, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Go, on the next install" },
+        },
+        .PipCache => KindFacts {
+            label: "pip cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "pip, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "pip, on the next install" },
+        },
+        .UvCache => KindFacts {
+            label: "uv cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "uv, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "uv, on the next install" },
+        },
+        .GradleCache => KindFacts {
+            label: "Gradle cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Gradle, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Gradle, on the next install" },
+        },
+        .MavenRepository => KindFacts {
+            label: "Maven repository", class: .Regrows, action: .Some(.Trash),
+            made_by: "Maven, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "Maven, on the next install" },
+        },
+        .CocoaPodsCache => KindFacts {
+            label: "CocoaPods cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "CocoaPods, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "CocoaPods, on the next install" },
+        },
+        .PubCache => KindFacts {
+            label: "Dart pub cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "Dart or Flutter, when it downloaded packages",
+            if_removed: "Installs download packages again",
+            regrowth: .Downloaded { by: "pub, on the next install" },
+        },
+        .HomebrewCache => KindFacts {
+            label: "Homebrew cache", class: .Regrows, action: .Some(.Tool(.Homebrew)),
+            made_by: "Homebrew, when it downloaded packages",
+            if_removed: "Installed packages keep working",
+            regrowth: .Downloaded { by: "Homebrew, when it needs a package again" },
+        },
+        .BloodCache => KindFacts {
+            label: "Blood cache", class: .Regrows, action: .Some(.Tool(.Blood)),
+            made_by: "Blood, when it built or fetched packages",
+            if_removed: "The next build starts from nothing",
+            regrowth: .Rebuilt { by: "Blood, on the next build" },
+        },
+        .DockerImage => KindFacts {
+            label: "Docker image", class: .Review, action: .Some(.Tool(.Docker)),
+            made_by: "Docker, by pulling or building it",
+            if_removed: "Containers can't start from it until it returns",
+            regrowth: .Downloaded { by: "docker pull or docker build, if the source still exists" },
+        },
+        .DockerVolume => KindFacts {
+            label: "Docker volume", class: .Review, action: .Some(.Tool(.Docker)),
+            made_by: "A container, to keep its data",
+            if_removed: "The data in it is gone",
+            regrowth: .Never,
+        },
+        .DockerBuildCache => KindFacts {
+            label: "Docker build cache", class: .Review, action: .Some(.Tool(.Docker)),
+            made_by: "Docker, when it built images",
+            if_removed: "The next image build is slower",
+            regrowth: .Rebuilt { by: "Docker, on the next image build" },
+        },
+        .GitWorktree => KindFacts {
+            label: "Finished Git worktree", class: .Review, action: .Some(.Tool(.Git)),
+            made_by: "You, with git worktree add",
+            if_removed: "The folder goes. The branch and its commits stay in the repository",
+            regrowth: .Rebuilt { by: "git worktree add" },
+        },
+        .BloatedRepository => KindFacts {
+            label: "Bloated Git repository", class: .Review, action: .None,
+            made_by: "Git, storing every change unpacked",
+            if_removed: "Bloodlet never removes this",
+            regrowth: .Never,
+        },
+        .LfsObjects => KindFacts {
+            label: "Old Git LFS files", class: .Review, action: .None,
+            made_by: "Git LFS, keeping earlier versions",
+            if_removed: "Bloodlet never removes this",
+            regrowth: .Never,
+        },
+        .DuplicateClone => KindFacts {
+            label: "Repository cloned twice", class: .Review, action: .None,
+            made_by: "You, by cloning the same remote again",
+            if_removed: "Bloodlet never removes this",
+            regrowth: .Never,
+        },
+        .AgentWorktree => KindFacts {
+            label: "Finished agent worktree", class: .Review, action: .Some(.Tool(.Git)),
+            made_by: "A coding agent, to work on a branch",
+            if_removed: "The folder goes. The branch and its commits stay in the repository",
+            regrowth: .Rebuilt { by: "git worktree add" },
+        },
+        .AgentSessionLog => KindFacts {
+            label: "Agent session log", class: .Review, action: .Some(.Trash),
+            made_by: "A coding agent, recording a conversation",
+            if_removed: "This may be the only record of that conversation",
+            regrowth: .Never,
+        },
+        .EditorWorkspaceStorage => KindFacts {
+            label: "Editor storage for a missing folder", class: .Review, action: .Some(.Trash),
+            made_by: "An editor, for a folder that no longer exists",
+            if_removed: "The editor forgets its state for that folder",
+            regrowth: .Never,
+        },
+        .AiToolCache => KindFacts {
+            label: "AI tool cache", class: .Regrows, action: .Some(.Trash),
+            made_by: "A coding agent or AI editor",
+            if_removed: "The tool may start slowly once",
+            regrowth: .Rebuilt { by: "the tool, as you use it" },
+        },
+        .OllamaModel => KindFacts {
+            label: "Ollama model", class: .Review, action: .Some(.Tool(.Ollama)),
+            made_by: "Ollama, when you pulled a model",
+            if_removed: "The model can't run until you pull it again",
+            regrowth: .Downloaded { by: "ollama pull" },
+        },
+        .LmStudioModel => KindFacts {
+            label: "LM Studio model", class: .Review, action: .Some(.Trash),
+            made_by: "LM Studio, when you downloaded a model",
+            if_removed: "The model can't run until you download it again",
+            regrowth: .Downloaded { by: "LM Studio" },
+        },
+        .HuggingFaceModel => KindFacts {
+            label: "Hugging Face download", class: .Review, action: .Some(.Trash),
+            made_by: "A Hugging Face library",
+            if_removed: "Code that uses it waits for the download",
+            regrowth: .Downloaded { by: "the library, the next time your code asks for it" },
+        },
+        .DuplicateModel => KindFacts {
+            label: "Same model stored twice", class: .Review, action: .Some(.Trash),
+            made_by: "Two apps that each keep their own copy",
+            if_removed: "The app that used this copy has to download it again",
+            regrowth: .Downloaded { by: "the app that used this copy" },
+        },
+        .CondaEnv => KindFacts {
+            label: "Conda environment", class: .Review, action: .Some(.Tool(.Conda)),
+            made_by: "Conda, when you made an environment",
+            if_removed: "Projects that use it won't run",
+            regrowth: .Downloaded { by: "conda env create, if you have its environment file" },
+        },
+        .CondaPackageCache => KindFacts {
+            label: "Conda package cache", class: .Regrows, action: .Some(.Tool(.Conda)),
+            made_by: "Conda, when it installed packages",
+            if_removed: "Existing environments keep working",
+            regrowth: .Downloaded { by: "Conda, when it needs a package again" },
+        },
+        .TrainingCheckpoint => KindFacts {
+            label: "Training checkpoint", class: .Review, action: .Some(.Trash),
+            made_by: "A training run",
+            if_removed: "You may lose days of training",
+            regrowth: .Never,
+        },
+        .SimulatorRuntime => KindFacts {
+            label: "Unused simulator runtime", class: .Review, action: .Some(.Tool(.Simctl)),
+            made_by: "Xcode, when you added a platform",
+            if_removed: "Simulators of that version can't start",
+            regrowth: .Downloaded { by: "Xcode's platform settings" },
+        },
+        .OrphanSimulator => KindFacts {
+            label: "Simulator without a runtime", class: .Review, action: .Some(.Tool(.Simctl)),
+            made_by: "Xcode, for a runtime that is gone",
+            if_removed: "The apps and data inside it are gone",
+            regrowth: .Rebuilt { by: "Xcode, if you add the runtime again. Its old data doesn't return" },
+        },
+        .AndroidSystemImage => KindFacts {
+            label: "Unused Android system image", class: .Regrows, action: .Some(.Tool(.SdkManager)),
+            made_by: "The Android SDK, for an emulator",
+            if_removed: "No emulator uses it",
+            regrowth: .Downloaded { by: "the Android SDK manager" },
+        },
+        .AndroidEmulator => KindFacts {
+            label: "Android emulator", class: .Review, action: .Some(.Tool(.AvdManager)),
+            made_by: "Android Studio, when you made a device",
+            if_removed: "The apps and data inside it are gone",
+            regrowth: .Never,
+        },
+        .AndroidNdk => KindFacts {
+            label: "Old Android NDK", class: .Review, action: .Some(.Tool(.SdkManager)),
+            made_by: "The Android SDK, for native code",
+            if_removed: "Projects that pin this version wait for the download",
+            regrowth: .Downloaded { by: "the Android SDK manager" },
+        },
+        .AndroidBuildTools => KindFacts {
+            label: "Old Android build tools", class: .Review, action: .Some(.Tool(.SdkManager)),
+            made_by: "The Android SDK",
+            if_removed: "Projects that pin this version wait for the download",
+            regrowth: .Downloaded { by: "the Android SDK manager" },
+        },
+        .OutdatedTestBrowser => KindFacts {
+            label: "Outdated test browser", class: .Regrows, action: .Some(.Trash),
+            made_by: "Playwright, Puppeteer or Cypress",
+            if_removed: "Projects that need this build wait for the download",
+            regrowth: .Downloaded { by: "the test tool's install command" },
+        },
+        .AbandonedTestBrowsers => KindFacts {
+            label: "Test browsers no project uses", class: .Review, action: .Some(.Trash),
+            made_by: "Playwright, Puppeteer or Cypress",
+            if_removed: "Tests can't run until you install browsers again",
+            regrowth: .Downloaded { by: "the test tool's install command" },
+        },
+        .ToolchainVersion => KindFacts {
+            label: "Unused language version", class: .Review, action: .Some(.Tool(.VersionManager)),
+            made_by: "A version manager, such as nvm or pyenv",
+            if_removed: "Packages installed globally in it go too",
+            regrowth: .Downloaded { by: "the version manager. Global packages don't return" },
+        },
+        .ToolchainDownload => KindFacts {
+            label: "Version manager downloads", class: .Regrows, action: .Some(.Trash),
+            made_by: "A version manager, when it installed a language",
+            if_removed: "Installed versions keep working",
+            regrowth: .Downloaded { by: "the version manager, when it needs them again" },
+        },
+        .LocalSnapshot => KindFacts {
+            label: "Time Machine local snapshot", class: .Review, action: .None,
+            made_by: "Time Machine",
+            if_removed: "Bloodlet never removes this. macOS clears it when space runs low",
+            regrowth: .Never,
+        },
+        .ICloudCopy => KindFacts {
+            label: "Local copy of an iCloud file", class: .Review, action: .Some(.Tool(.ICloud)),
+            made_by: "iCloud Drive, by keeping a file on this Mac",
+            if_removed: "The file stays in iCloud and opens after a download",
+            regrowth: .Downloaded { by: "iCloud, when you open the file" },
+        },
+        .MacosInstaller => KindFacts {
+            label: "macOS installer", class: .Review, action: .Some(.Trash),
+            made_by: "The App Store or Software Update",
+            if_removed: "Your installed macOS stays as it is",
+            regrowth: .Downloaded { by: "Software Update, if Apple still offers that version" },
+        },
+        .ScreenRecording => KindFacts {
+            label: "Old screen recording", class: .Review, action: .Some(.Trash),
+            made_by: "You, by recording the screen",
+            if_removed: "The recording is gone",
+            regrowth: .Never,
+        },
+        .UnpackedArchive => KindFacts {
+            label: "Archive you already unpacked", class: .Review, action: .Some(.Trash),
+            made_by: "You, by downloading or making it",
+            if_removed: "The unpacked folder stays",
+            regrowth: .Never,
+        },
+    }
+}
