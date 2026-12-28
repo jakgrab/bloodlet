@@ -6,10 +6,10 @@ Copy `derived_data.blood` and `derived_data_tests.blood`. They are the example.
 
 ## What you touch
 
-- Your one file, `rules/<scan>.blood`. Fill in its `rules()`. The file and its wiring in `rules.all()` already exist.
+- Your one file, `rules/<scan>.blood`. Fill in its `rules()`. If the file doesn't exist yet, add it, and add its line to `rules.all()` in `rules.blood`.
 - Your tests, `rules/<scan>_tests.blood`.
 
-You don't touch `kind.blood`, `rules.blood`, `scan.blood` or anyone else's rule. A `Kind` already has its label, class, action and regrowth. If one is wrong, ask. Don't edit it in your change.
+Apart from that line, you don't touch `rules.blood`. You don't touch `kind.blood`, `scan.blood` or anyone else's rule. A `Kind` already has its label, class, action and regrowth. If one is wrong, ask. Don't edit it in your change.
 
 ## What counts as proof
 
@@ -17,6 +17,8 @@ Proof is something you saw, not something you guessed. A name alone is never pro
 
 - A file in the folder says what it is. Return `.Read("name")`, and the scanner calls you again with `.Text(...)`. It reads one small plain file, once.
 - Where the folder is. `Folder.in_home()` gives the path inside the home folder.
+
+To say that something is old, compare `Entry.modified` with `Folder.now`, which is when the scan began. A rule can't ask for the time itself, so its result depends only on what it is given.
 
 When the proof can't be read, either pass or claim with `unsure: true`. Claim only if the place alone is strong. An unsure finding is never selected for you.
 
