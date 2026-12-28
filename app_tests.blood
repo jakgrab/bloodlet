@@ -1,0 +1,183 @@
+namespace bloodlet.app
+
+priv fn finding(kind: bloodlet.Kind, class: bloodlet.Class, path: str, bytes: u64) -> bloodlet.Finding {
+    bloodlet.Finding {
+        kind, class, place: .Path { path: path.clone(), id: std.sys.FileId { dev: 1, low: bytes } },
+        allocated: bytes, reason: "seen",
+    }
+}
+
+priv fn report(fs: Vec<bloodlet.Finding>) -> bloodlet.scan.Report {
+    let findings = fs.clone()
+    let total: u64 = 0
+    for f in findings { total += f.allocated }
+    findings.sort_by { a, b => std.Ord.cmp(b.allocated, a.allocated) }
+    bloodlet.scan.Report { root: "/h", total, findings, skipped: [] }
+}
+
+priv fn fresh() -> App {
+    App.new("/h", "/h", std.time.Timestamp { ns: 0 }, bloodlet.organs.Layout.empty(), .None)
+}
+
+priv fn mixed() -> bloodlet.scan.Report {
+    report([
+        finding(.NpmCache, .Regrows, "/h/npm", 500),
+        finding(.DockerVolume, .Review, "/h/vol", 400),
+        finding(.BloatedRepository, .Review, "/h/repo", 300),
+        finding(.NodeModules, .Regrows, "/h/p/node_modules", 200),
+    ])
+}
+
+priv fn pick(a: App, name: str) -> u64 {
+    for o in a.organs {
+        if o.name == name { return o.place }
+    }
+    99
+}
+
+priv fn is_picked(a: App, path: str) -> bool {
+    for f in a.findings {
+        if bloodlet.organs.place_id(f) == path { return a.is_selected(f) }
+    }
+    false
+}
+
+test "what regrows is selected at the start, and review never is" {
+    let a = fresh()
+    a.finish(mixed())
+    assert is_picked(a, "/h/npm") && is_picked(a, "/h/p/node_modules")
+    assert !is_picked(a, "/h/vol")
+    let (bytes, count) = a.picked()
+    assert bytes == 700 && count == 2
+}
+
+test "an unsure finding of a kind that regrows is review" {
+    let a = fresh()
+    a.finish(report([finding(.NpmCache, .Review, "/h/npm", 500)]))
+    assert !is_picked(a, "/h/npm")
+}
+
+test "a report-only finding can't be selected by any message" {
+    let a = fresh()
+    a.finish(mixed())
+    assert !is_picked(a, "/h/repo")
+    a.update(.Organ { place: pick(a, "repo") })
+    a.update(.Row { id: "/h/repo" })
+    assert !is_picked(a, "/h/repo")
+    let flipped_none = a.flipped.is_empty()
+    assert flipped_none
+    a.update(.Open { place: pick(a, "repo") })
+    a.update(.Row { id: "/h/repo" })
+    assert !is_picked(a, "/h/repo") && a.flipped.is_empty()
+}
+
+test "clicking an organ selects all it can, and clicking again clears it" {
+    let a = fresh()
+    a.finish(report([
+        finding(.NodeModules, .Regrows, "/h/a/node_modules", 300),
+        finding(.RustTarget, .Review, "/h/a/target", 200),
+        finding(.BloatedRepository, .Review, "/h/a/.repo", 100),
+        finding(.LargeFile, .Review, "/h/other", 700),
+    ]))
+    let at = pick(a, "a")
+    let (b0, c0) = a.picked()
+    assert b0 == 300 && c0 == 1
+    a.update(.Organ { place: at })
+    let (b1, c1) = a.picked()
+    assert b1 == 500 && c1 == 2
+    assert !is_picked(a, "/h/a/.repo")
+    a.update(.Organ { place: at })
+    let (b2, c2) = a.picked()
+    assert b2 == 0 && c2 == 0
+    a.update(.Organ { place: at })
+    assert a.picked().1 == 2
+}
+
+test "a row toggles one finding" {
+    let a = fresh()
+    a.finish(mixed())
+    a.update(.Row { id: "/h/vol" })
+    assert is_picked(a, "/h/vol")
+    a.update(.Row { id: "/h/npm" })
+    assert !is_picked(a, "/h/npm")
+    assert a.picked().0 == 600
+}
+
+test "a choice made during a scan outlives every snapshot and the final sort" {
+    let a = fresh()
+    a.progress(report([finding(.DockerVolume, .Review, "/h/vol", 400), finding(.NpmCache, .Regrows, "/h/npm", 100)]))
+    a.update(.Row { id: "/h/vol" })
+    a.update(.Row { id: "/h/npm" })
+    a.progress(report([finding(.DockerVolume, .Review, "/h/vol", 900), finding(.NpmCache, .Regrows, "/h/npm", 100), finding(.PipCache, .Regrows, "/h/pip", 50)]))
+    assert is_picked(a, "/h/vol") && !is_picked(a, "/h/npm") && is_picked(a, "/h/pip")
+    a.finish(report([finding(.DockerVolume, .Review, "/h/vol", 900), finding(.NpmCache, .Regrows, "/h/npm", 100), finding(.PipCache, .Regrows, "/h/pip", 50)]))
+    assert is_picked(a, "/h/vol") && !is_picked(a, "/h/npm") && is_picked(a, "/h/pip")
+    assert a.picked().0 == 950
+}
+
+test "an organ that settling removes closes its list" {
+    let a = fresh()
+    let fs: Vec<bloodlet.Finding> = [
+        finding(.DerivedData, .Regrows, "/h/DD/a", 600),
+        finding(.DerivedData, .Regrows, "/h/DD/b", 300),
+        finding(.NpmCache, .Regrows, "/h/npm", 100),
+    ]
+    a.progress(report(fs.clone()))
+    assert a.organs.len() == 2
+    a.update(.Open { place: pick(a, "Xcode") })
+    assert a.opened().is_some() && a.rows.len() == 2
+    a.finish(report(fs))
+    assert a.open.is_none() && a.opened().is_none() && a.rows.is_empty()
+}
+
+test "an open list keeps its organ and lists the largest first" {
+    let a = fresh()
+    a.finish(report([finding(.LargeFile, .Review, "/h/s", 10), finding(.LargeFile, .Review, "/h/l", 1000), finding(.LargeFile, .Review, "/h/m", 100)]))
+    a.update(.Open { place: pick(a, "Smaller things") })
+    assert a.open.is_none()
+    a.update(.Open { place: pick(a, "l") })
+    assert a.rows.len() == 1
+    a.update(.Open { place: pick(a, "l") })
+    assert a.open.is_none() && a.rows.is_empty()
+}
+
+test "the list of a merged organ shows all it holds, largest first" {
+    let a = fresh()
+    let fs: Vec<bloodlet.Finding> = [finding(.LargeFile, .Review, "/h/big", 100000)]
+    for i in 0..6u64 { fs.push(finding(.LargeFile, .Review, "/h/t$i", 10 + i)) }
+    a.finish(report(fs))
+    a.update(.Open { place: 7 })
+    assert a.rows.len() == 6
+    assert a.findings[a.rows[0]].allocated == 15 && a.findings[a.rows[5]].allocated == 10
+}
+
+test "the share of an organ is what is selected of it" {
+    let a = fresh()
+    a.finish(report([finding(.NpmCache, .Regrows, "/h/npm", 300), finding(.NpmCache, .Review, "/h/npm2", 100), finding(.LargeFile, .Review, "/h/other", 900)]))
+    let i = a.organ_by_key("tool:npm") ?? 99
+    assert a.share(i) == 0.75
+    a.update(.Row { id: "/h/npm2" })
+    assert a.share(i) == 1.0
+}
+
+test "phases" {
+    let a = fresh()
+    assert a.phase is .Scanning
+    a.finish(report([]))
+    assert a.phase is .Done && a.organs.is_empty()
+    a.fail("no")
+    assert a.phase is .Failed(_)
+}
+
+test "ages in words" {
+    let day: i64 = 86_400_000_000_000
+    let now = std.time.Timestamp { ns: 1000 * day }
+    assert last_use_words(now, .None) == "last use unknown"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 1000 * day })) == "last used today"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 999 * day })) == "last used yesterday"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 990 * day })) == "last used 10 days ago"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 965 * day })) == "last used 5 weeks ago"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 700 * day })) == "last used 10 months ago"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 0 })) == "last used 2 years ago"
+    assert last_use_words(now, .Some(std.time.Timestamp { ns: 2000 * day })) == "last used today"
+}
