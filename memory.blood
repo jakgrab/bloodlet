@@ -1,13 +1,7 @@
-/// What Bloodlet remembers between runs: where each organ hangs. It stays on this Mac, in
-/// `~/Library/Application Support/Bloodlet/organs.json`, and `bloodlet forget` empties it.
-///
-/// Scanning never writes. Only a finished scan of the whole home folder saves, and a failure to
-/// save is reported and nothing else.
 namespace bloodlet.memory
 
 pub fn file(home: str) -> str { "$home/Library/Application Support/Bloodlet/organs.json" }
 
-/// The remembered layout. A missing or damaged file is an empty one.
 pub fn load(home: str) -> bloodlet.organs.Layout needs { std.sys.Fs } {
     try {
         let text = std.sys.Fs.read_text(file(home))?
@@ -17,13 +11,11 @@ pub fn load(home: str) -> bloodlet.organs.Layout needs { std.sys.Fs } {
     }
 }
 
-/// Replaces the remembered layout, through a temporary file that is renamed over the old one.
 pub fn save(home: str, layout: bloodlet.organs.Layout) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(std.path.parent(file(home)) ?? home)?
     std.sys.Fs.write_atomic(file(home), std.bytes.of_str(std.json.encode(layout)))?
 }
 
-/// Empties the remembered layout. It writes an empty one and deletes nothing.
 pub fn forget(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     save(home, bloodlet.organs.Layout.empty())?
 }

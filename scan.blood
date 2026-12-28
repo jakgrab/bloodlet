@@ -1,12 +1,8 @@
-/// The read-only scan: walks a folder, adds up the disk space it uses and asks the rules what is in it.
 namespace bloodlet.scan
 
-/// Something that gave no answer, so what it holds is missing from the report.
 @derive(std.Eq, std.Show)
 pub enum Skipped {
-    /// Its size is missing from the total.
     Path { path: str, why: bloodlet.Unread }
-    /// A tool has no path. What it would have listed is missing from the findings.
     Tool { tool: str, why: bloodlet.Unrun }
 }
 
@@ -14,8 +10,6 @@ pub struct Report {
     pub root: str
     /// Allocated bytes of the root and everything under it that was read, as `du -x` counts them.
     pub total: u64
-    /// Largest first when `scan` made it. Those with a path never overlap, so their sizes add up to at most `total`.
-    /// The size of an `Owned` one comes from its owner.
     pub findings: Vec<bloodlet.Finding>
     pub skipped: Vec<Skipped>
 }
@@ -26,7 +20,6 @@ pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, bloodlet.Comm
     scan_with(root, home, bloodlet.rules.all())?
 }
 
-/// A scan the caller stopped, so there is no complete report.
 @derive(Copy)
 pub struct Stopped {}
 
@@ -40,66 +33,50 @@ pub fn scan_watched(root: str, home: str, tell: Walk -> bool) -> Report needs { 
     watch_with(root, home, bloodlet.rules.all(), tell)?
 }
 
-/// A rule that still has questions after this many rounds is passed over.
 priv const MAX_ROUNDS: u64 = 32
 
 priv struct Job {
     path: str
-    /// The folder itself. Its own blocks are already counted.
     entry: bloodlet.Entry
-    /// The innermost spot this folder is or is in.
     spot: Option<u64>
-    /// It is, or is inside, something a rule claimed.
     claimed: bool
 }
 
-/// A file or folder measured on its own, because a rule claimed it or asked to keep it.
 priv struct Spot {
     path: str
     entry: bloodlet.Entry
-    /// The next spot outward. It always comes earlier in `Walk.spots`.
     parent: Option<u64>
-    /// During the walk, only what isn't in an inner spot. `add_up` turns it into the whole size.
     allocated: u64
     unread: u64
     claimed: bool
 }
 
 priv struct Held {
-    /// `.None` for something that isn't on the walked disk.
     spot: Option<u64>
     finding: bloodlet.Finding
 }
 
-/// A scan in progress.
 pub struct Walk {
     root: str
     dev: u64
     home: str
-    /// When the scan began.
     now: std.time.Timestamp
-    /// Inodes of files with more than one link that were already counted.
     seen: Set<u64>
     total: u64
     spots: Vec<Spot>
     held: Vec<Held>
-    /// For each rule, the spots it asked to keep.
     kept: Vec<Vec<u64>>
-    /// Every command that was asked for, so none runs twice.
     ran: Map<bloodlet.Query, bloodlet.rules.Reply<str, bloodlet.Unrun>>
     skipped: Vec<Skipped>
     jobs: Vec<Job>
 }
 
-/// The folder being visited: the spots in it so far.
 priv struct Here {
     spot: Option<u64>
     claimed: bool
-    /// By name, for things directly inside.
     inside: Map<str, u64>
 }
 
-/// `scan` with the rules a test gives it.
 pub fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
     let (w, _) = walk_through(root, home, rules, { _ => true })?
     let r = finished(move w, rules)
@@ -116,7 +93,6 @@ priv fn watch_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell: 
     finished(move w, rules)
 }
 
-/// The walk, and whether it ran to the end.
 priv fn walk_through(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell: Walk -> bool) -> (Walk, bool) needs { bloodlet.Disk, bloodlet.Commands, std.sys.Clock } fails { bloodlet.ReadError } {
     let start = bloodlet.Disk.look(root)?
     if start.kind is .Symlink { fail bloodlet.ReadError { why: .Symlink } }
@@ -140,7 +116,6 @@ priv fn walk_through(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell
     (w, more)
 }
 
-/// The report of a walk that ran to the end, with the findings in the order they were made.
 priv fn finished(move w: Walk, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, bloodlet.Commands } {
     add_up(mut w)
     judge_whole(mut w, rules)
@@ -176,7 +151,6 @@ priv fn skip(mut w: Walk, move path: str, why: bloodlet.Unread, spot: Option<u64
     if spot is .Some(i) { w.spots[i].unread += 1 }
 }
 
-/// Counts what is directly in one folder and queues its subfolders.
 priv fn visit(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, move job: Job, move listing: bloodlet.Listing) needs { bloodlet.Disk, bloodlet.Commands } {
     let folder = bloodlet.rules.Folder { path: job.path.clone(), home: w.home.clone(), entries: listing.entries, now: w.now }
     let here = Here { spot: job.spot, claimed: job.claimed, inside: Map.new() }
@@ -208,14 +182,11 @@ priv fn visit(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, move job: Job, move 
     }
 }
 
-/// One thing in the folder that a rule asked to keep.
 priv struct Wanted {
     rule: u64
     name: str
 }
 
-/// Asks every whole-scan rule what to keep. The folder itself is kept here, so its spot comes before
-/// those inside it. The rest is answered, because a folder rule may claim the folder first.
 priv fn collect(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rules.Folder, job: Job, mut here: Here) -> Vec<Wanted> {
     let wanted: Vec<Wanted> = []
     let at: u64 = 0
@@ -251,8 +222,6 @@ priv fn keep_inside(mut w: Walk, folder: bloodlet.rules.Folder, wanted: Vec<Want
     }
 }
 
-/// The spot of the folder being visited. Its own blocks were counted when its parent was visited, so
-/// they move here from the spot around it.
 priv fn folder_spot(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, mut here: Here) -> u64 {
     if here.spot is .Some(i) {
         if w.spots[i].path == folder.path { return i }
@@ -264,7 +233,6 @@ priv fn folder_spot(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, mut he
     i
 }
 
-/// The spot of something directly in the folder being visited. `visit` hasn't counted it yet.
 priv fn inside_spot(mut w: Walk, folder: bloodlet.rules.Folder, e: bloodlet.Entry, mut here: Here) -> u64 {
     if here.inside.lookup(e.name) is .Some(i) { return i }
     let i = w.spots.len()
@@ -273,7 +241,6 @@ priv fn inside_spot(mut w: Walk, folder: bloodlet.rules.Folder, e: bloodlet.Entr
     i
 }
 
-/// Shows the folder to every folder rule in order and records what they claim.
 priv fn judge(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rules.Folder, job: Job, mut here: Here) needs { bloodlet.Disk, bloodlet.Commands } {
     let answers = bloodlet.rules.Answers.new()
     for rule in rules {
@@ -285,7 +252,6 @@ priv fn judge(mut w: Walk, rules: Vec<bloodlet.rules.Rule>, folder: bloodlet.rul
     }
 }
 
-/// Asks one rule until it has no more questions, and returns what it claims.
 priv fn settle<T>(mut w: Walk, mut answers: bloodlet.rules.Answers, judge: bloodlet.rules.Answers -> bloodlet.rules.Verdict<T>) -> Vec<bloodlet.rules.Claim<T>> needs { bloodlet.Disk, bloodlet.Commands } {
     for _ in 0..MAX_ROUNDS {
         match move judge(answers) {
@@ -321,17 +287,14 @@ priv fn accept(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, claim: bloo
     }
 }
 
-/// Whether `rules.is_protected` keeps this path from being found as this kind.
 priv fn is_refused(w: Walk, path: str, kind: bloodlet.Kind) -> bool {
     bloodlet.rules.is_protected(path, w.home) && kind.facts().action is .Some(_)
 }
 
-/// Whether this is a plain file or folder on the scanned volume.
 priv fn is_claimable(w: Walk, e: bloodlet.Entry) -> bool {
     (e.is_file() || e.is_dir()) && !e.mount && e.id.dev == w.dev
 }
 
-/// Records a finding on a spot. Before `add_up`, its size isn't known yet.
 priv fn hold<T>(mut w: Walk, i: u64, claim: bloodlet.rules.Claim<T>) {
     w.spots[i].claimed = true
     let place = bloodlet.Place.Path { path: w.spots[i].path.clone(), id: w.spots[i].entry.id }
@@ -356,7 +319,6 @@ priv struct Size {
     unread: u64
 }
 
-/// The size of each spot with everything inside it. Only for a walk that `add_up` hasn't seen.
 priv fn whole_sizes(w: Walk) -> Vec<Size> {
     let out = w.spots.map { s => Size { allocated: s.allocated, unread: s.unread } }
     let i = out.len()
@@ -372,7 +334,6 @@ priv fn whole_sizes(w: Walk) -> Vec<Size> {
     out
 }
 
-/// Gives every spot and finding its whole size, once the walk has ended.
 priv fn add_up(mut w: Walk) {
     let sizes = whole_sizes(w)
     for i in 0..sizes.len() {
@@ -387,7 +348,6 @@ priv fn add_up(mut w: Walk) {
     }
 }
 
-/// Shows the whole scan to every whole-scan rule in order and records what they claim.
 priv fn judge_whole(mut w: Walk, rules: Vec<bloodlet.rules.Rule>) needs { bloodlet.Disk, bloodlet.Commands } {
     let answers = bloodlet.rules.Answers.new()
     let at: u64 = 0
@@ -442,11 +402,8 @@ priv fn accept_whole(mut w: Walk, kept: Map<str, u64>, claim: bloodlet.rules.Cla
         .Kept(path) => {
             let .Some(i) = kept.lookup(path) else { return }
             if is_claimed(w, i) || !is_claimable(w, w.spots[i].entry) || is_refused(w, path, claim.kind) { return }
-            // A larger claim replaces what is inside it, as it does during the walk, where nothing
-            // inside is judged.
             let review = false
             if w.spots[i].entry.is_dir() && w.held.any({ h => is_within(w, h.spot, i) }) {
-                // One that only reports would hide what can be removed.
                 if claim.kind.facts().action is .None { return }
                 let outside: Vec<Held> = []
                 for h in w.held {
@@ -454,7 +411,6 @@ priv fn accept_whole(mut w: Walk, kept: Map<str, u64>, claim: bloodlet.rules.Cla
                         outside.push(h.clone())
                         continue
                     }
-                    // Something inside must never be offered, so neither can the whole.
                     if is_refused(w, path_of(h.finding), claim.kind) { return }
                     if h.finding.class == .Review { review = true }
                 }
@@ -471,7 +427,6 @@ priv fn accept_whole(mut w: Walk, kept: Map<str, u64>, claim: bloodlet.rules.Cla
     }
 }
 
-/// Answers what `answers` doesn't hold yet. False when that is nothing, so asking again is useless.
 priv fn answer(mut w: Walk, questions: Vec<bloodlet.rules.Question>, mut answers: bloodlet.rules.Answers) -> bool needs { bloodlet.Disk, bloodlet.Commands } {
     let any = false
     for q in questions {
@@ -494,7 +449,6 @@ priv fn reply<T>(move result: Result<T, bloodlet.ReadError>) -> bloodlet.rules.R
     }
 }
 
-/// Runs the command, unless this scan already did. One that gives no answer is reported once.
 priv fn run(mut w: Walk, query: bloodlet.Query) -> bloodlet.rules.Reply<str, bloodlet.Unrun> needs { bloodlet.Commands } {
     if w.ran.lookup(query) is .Some(known) { return known }
     let out: bloodlet.rules.Reply<str, bloodlet.Unrun> = match try bloodlet.Commands.ask(query) {
@@ -508,8 +462,6 @@ priv fn run(mut w: Walk, query: bloodlet.Query) -> bloodlet.rules.Reply<str, blo
     out
 }
 
-/// Describes what is at `path`, which may be outside the scanned folder. It refuses a path that
-/// goes through a symlink or a folder that is only in iCloud, or that ends on another volume.
 priv fn reach(path: str, dev: u64) -> bloodlet.Entry needs { bloodlet.Disk } fails { bloodlet.ReadError } {
     if !path.starts_with("/") { fail bloodlet.ReadError { why: .Failed { errno: std.os.EINVAL } } }
     for i in 1..path.len() {

@@ -53,7 +53,6 @@ for i in range(2000):
     blob(f"{home}/dev/lab/p{i}/node_modules/dep/index.js", 100 + i)
     blob(f"{home}/dev/lab/p{i}/package.json", 2)
 
-# A path of two thousand characters would break some tools, so names stay short and folders deep.
 blob(f"{home}/Documents/Taxes/2025/return.pdf", 5_000_000)
 blob(f"{home}/Movies/clip.mov", 40_000_000)
 PER = 1

@@ -1,7 +1,5 @@
-/// The command line: `bloodlet`, `bloodlet open <path>`, `bloodlet scan <path>` and `bloodlet forget`.
 namespace bloodlet.cli
 
-/// A folder to scan, checked, and the home folder, both as the scanner wants them.
 pub struct Target {
     pub root: str
     pub home: str
@@ -12,7 +10,6 @@ pub struct Outcome {
     pub err: str
     /// 0 when everything was read, 1 when something was skipped or the scan failed, 2 for bad usage.
     pub status: u8
-    /// Set when the command wants the window. The caller opens it, and `status` is its own.
     pub open: Option<Target> = .None
 }
 
@@ -52,8 +49,6 @@ priv fn forget(home: Option<str>) -> Outcome needs { std.sys.Fs } {
 
 priv struct Refused { message: str }
 
-/// Checks that `path` is a folder and not a symlink, and that the home folder exists. Both come back
-/// with symlinks in their parents resolved.
 priv fn resolve(path: str, home: Option<str>) -> Target needs { bloodlet.Disk, std.sys.Fs } fails { Refused } {
     let given = strip_slashes(path)
     let shown = bloodlet.report.escape(given)
@@ -78,7 +73,6 @@ priv fn fail_with(message: str, status: u8) -> Outcome {
     Outcome { out: "", err: message.clone(), status }
 }
 
-/// `a/b//` becomes `a/b`. A path of only slashes stays `/`.
 priv fn strip_slashes(path: str) -> str {
     let end = path.len()
     while end > 1 && path.byte(end - 1) == '/' { end -= 1 }
