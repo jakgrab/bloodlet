@@ -5,7 +5,7 @@ namespace bloodlet
 pub enum Place {
     /// A file or folder. `id` is what stood there when it was scanned, so it can be checked again.
     Path { path: str, id: std.sys.FileId }
-    /// Something only its owner can name, such as a Docker volume or a local snapshot.
+    /// Something only its owner can name, such as a Docker volume.
     Owned { owner: Owner, name: str }
 }
 
