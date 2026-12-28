@@ -477,7 +477,9 @@ test "the home folder's own settings are not a project" {
         file("$HOME/.gradle/caches/x", 1)?
         file("$HOME/.gradle/build/x", 1)?
         let r = bloodlet.scan.scan(HOME, HOME)?
-        assert r.findings.is_empty()
+        assert r.findings.len() == 1
+        assert r.findings[0].kind == .GradleCache
+        assert path_of(r.findings[0]) == "$HOME/.gradle/caches"
     }
 }
 

@@ -2,7 +2,7 @@
 
 A native macOS disk cleaner written in Blood, with an edge for programmers. It should look stunning, slick, a bit gory and a bit unsettling.
 
-This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData and project folders such as `node_modules`. There is no window yet, and nothing can remove a file. The docs below are the plan.
+This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path>` works in the terminal and finds Xcode DerivedData, package caches and project folders such as `node_modules`. There is no window yet, and nothing can remove a file. The docs below are the plan.
 
 ## Work on an issue
 

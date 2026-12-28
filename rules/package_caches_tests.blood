@@ -1,0 +1,220 @@
+namespace bloodlet.rules.package_caches
+
+priv const HOME: str = "/Users/x"
+
+priv fn item(name: str, kind: std.sys.FileKind) -> bloodlet.Entry {
+    bloodlet.Entry { name: name.clone(), kind, id: std.sys.FileId { dev: 1, low: 1 }, modified: std.time.Timestamp { ns: 0 } }
+}
+
+priv fn folder_at(path: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rules.Folder {
+    bloodlet.rules.Folder { path: path.clone(), home: HOME, entries, now: std.time.Timestamp { ns: 0 } }
+}
+
+priv fn in_home(rel: str, move entries: Vec<bloodlet.Entry>) -> bloodlet.rules.Folder {
+    folder_at("$HOME/$rel", entries)
+}
+
+priv fn claims_of(v: bloodlet.rules.Verdict) -> Vec<bloodlet.rules.Claim> {
+    match v {
+        .Found(claims) => claims.clone(),
+        _ => [],
+    }
+}
+
+priv fn is_pass(v: bloodlet.rules.Verdict) -> bool {
+    match v {
+        .Pass => true,
+        _ => false,
+    }
+}
+
+/// Written out here on purpose: the test must not read the production table.
+priv fn expected() -> Vec<(str, bloodlet.Kind)> {
+    [
+        (".npm/_cacache", .NpmCache),
+        (".npm/_npx", .NpmCache),
+        ("Library/Caches/Yarn", .YarnCache),
+        (".yarn/berry/cache", .YarnCache),
+        (".bun/install/cache", .BunCache),
+        (".cargo/registry", .CargoCache),
+        (".cargo/git", .CargoCache),
+        ("Library/Caches/go-build", .GoCache),
+        ("go/pkg/mod", .GoCache),
+        ("Library/Caches/pip", .PipCache),
+        (".cache/uv", .UvCache),
+        (".gradle/caches", .GradleCache),
+        (".m2/repository", .MavenRepository),
+        ("Library/Caches/CocoaPods", .CocoaPodsCache),
+        (".pub-cache/hosted", .PubCache),
+        (".pub-cache/git", .PubCache),
+        ("Library/Caches/Homebrew", .HomebrewCache),
+        (".cache/blood", .BloodCache),
+    ]
+}
+
+priv fn judged_places(f: bloodlet.rules.Folder) -> bloodlet.rules.Verdict {
+    judge_places(f, .NotRead)
+}
+
+test "every place is claimed with its kind, and the claim names the path" {
+    for (path, kind) in expected() {
+        let claims = claims_of(judged_places(in_home(path, [])))
+        assert claims.len() == 1
+        assert claims[0].kind == kind
+        assert (match claims[0].target { .Folder => true, _ => false })
+        assert claims[0].unsure == (path == ".m2/repository")
+        assert claims[0].reason.contains("~/$path,")
+    }
+}
+
+test "a place is claimed whatever is inside it" {
+    let claims = claims_of(judged_places(in_home(".npm/_cacache", [item("content-v2", .Dir), item("x", .File)])))
+    assert claims.len() == 1
+    assert !claims[0].unsure
+}
+
+test "the same path anywhere but the home folder is not claimed" {
+    for (path, _kind) in expected() {
+        let last = std.path.file_name(path) ?? ""
+        assert is_pass(judged_places(folder_at("$HOME/code/$path", [])))
+        assert is_pass(judged_places(folder_at("/Users/y/$path", [])))
+        assert is_pass(judged_places(folder_at("/Volumes/Disk/$path", [])))
+        assert is_pass(judged_places(folder_at("$HOME/$last", [])))
+        assert is_pass(judged_places(folder_at("$HOME/$path/inner", [])))
+    }
+}
+
+test "the folders around the places are not claimed" {
+    let around = [
+        ".npm", ".cargo", ".cargo/bin", ".gradle", ".m2", ".pub-cache", ".pub-cache/bin", "Library/pnpm", "Library/pnpm/store",
+        ".cache", "go/pkg", "go", ".yarn", ".yarn/berry", ".bun", ".bun/install", "Library/Caches", ".cargo/credentials.toml",
+    ]
+    for rel in around {
+        assert is_pass(judged_places(in_home(rel, [])))
+        assert is_pass(judge_pnpm_store(in_home(rel, []), .NotRead))
+    }
+    assert is_pass(judged_places(folder_at(HOME, [])))
+    assert is_pass(judged_places(folder_at("/", [])))
+}
+
+test "extra sentences say what else the place means" {
+    for path in [".yarn/berry/cache", ".pub-cache/hosted", ".pub-cache/git"] {
+        let claims = claims_of(judged_places(in_home(path, [])))
+        assert !claims[0].unsure
+        assert claims[0].reason.contains(" run from it, and need ")
+    }
+    assert claims_of(judged_places(in_home(".yarn/berry/cache", [])))[0].reason.contains("Plug'n'Play")
+    assert !claims_of(judged_places(in_home(".npm/_npx", [])))[0].reason.contains("run from it")
+}
+
+test "Maven is always unsure and says why" {
+    for with_org in [false, true] {
+        let entries: Vec<bloodlet.Entry> = if with_org { [item("org", .Dir)] } else { [] }
+        let claims = claims_of(judged_places(in_home(".m2/repository", entries)))
+        assert claims[0].unsure
+        assert claims[0].reason.contains("mvn install built on this Mac, which can't be downloaded again")
+    }
+}
+
+test "Bun is unsure only with a links folder" {
+    let plain = claims_of(judged_places(in_home(".bun/install/cache", [item("pkg@1", .Dir), item("links", .File)])))
+    assert !plain[0].unsure
+    assert !plain[0].reason.contains("links")
+    let shared = claims_of(judged_places(in_home(".bun/install/cache", [item("pkg@1", .Dir), item("links", .Dir)])))
+    assert shared[0].unsure
+    assert shared[0].kind == .BunCache
+    assert shared[0].reason.contains("links folder, Bun's global store")
+}
+
+test "a pnpm version folder is claimed by its place and name" {
+    for v in ["v3", "v10", "v11", "v0", "v123"] {
+        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/$v", []), .NotRead))
+        assert claims.len() == 1
+        assert claims[0].kind == .PnpmStore
+        assert claims[0].reason.contains("~/Library/pnpm/store/$v,")
+    }
+}
+
+test "other names and places are not a pnpm store" {
+    for rel in [
+        "Library/pnpm/store/v", "Library/pnpm/store/vx", "Library/pnpm/store/v11-old", "Library/pnpm/store/11", "Library/pnpm/store/V11",
+        "Library/pnpm/store/v1/files", "Library/pnpm/store/v11/files", "Library/pnpm/v11", "Library/pnpm/store",
+        "code/Library/pnpm/store/v11", "v11", ".local/share/pnpm/store/v11", "Library/pnpm/global/v11",
+    ] {
+        assert is_pass(judge_pnpm_store(in_home(rel, []), .NotRead))
+    }
+    for path in ["/Users/y/Library/pnpm/store/v11", "/Volumes/Disk/Library/pnpm/store/v11"] {
+        assert is_pass(judge_pnpm_store(folder_at(path, []), .NotRead))
+    }
+}
+
+test "a plain pnpm store is sure and warns about hard links" {
+    let own: Vec<bloodlet.Entry> = [item("files", .Dir), item("index", .Dir), item("projects", .Dir), item("tmp", .Dir), item("dir-clone-cache", .Dir)]
+    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v10", own), .NotRead))
+    assert !claims[0].unsure
+    assert claims[0].reason.contains("can free less than its size, because projects share its files through hard links")
+    assert !claims[0].reason.contains("run straight from")
+}
+
+test "a pnpm store with a folder pnpm does not own is unsure and still warns about hard links" {
+    for name in ["links", "something-new"] {
+        let entries: Vec<bloodlet.Entry> = [item("files", .Dir), item(name, .Dir)]
+        let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), .NotRead))
+        assert claims[0].unsure
+        assert claims[0].kind == .PnpmStore
+        assert claims[0].reason.contains("can free less than its size, because projects share its files through hard links")
+        assert claims[0].reason.contains("folder named $name, and projects and global commands can run straight from")
+    }
+}
+
+test "loose files and symlinks in a pnpm store do not make it unsure" {
+    let entries: Vec<bloodlet.Entry> = [item("files", .Dir), item("links", .File), item("notes", .File), item("shortcut", .Symlink)]
+    let claims = claims_of(judge_pnpm_store(in_home("Library/pnpm/store/v11", entries), .NotRead))
+    assert !claims[0].unsure
+}
+
+test "the rules are in the order the scanner shows a folder to them" {
+    let names = rules().map { r => r.name.clone() }
+    assert names == ["package_caches.places", "package_caches.pnpm_store"]
+}
+
+priv const SCAN_HOME: str = "/home/x"
+
+priv fn file(rel: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$SCAN_HOME/$rel"
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, Vec.filled(10, 0u8))?
+}
+
+priv fn finding_path(f: bloodlet.Finding) -> str {
+    match f.place {
+        .Path { path, .. } => path.clone(),
+        _ => "",
+    }
+}
+
+test "a scan finds exactly the caches and leaves settings and installed commands alone" {
+    provide { std.sys.Clock.Fixed, std.sys.MemFs, bloodlet.Disk.Memory } {
+        for (path, _kind) in expected() { file("$path/data")? }
+        file("Library/pnpm/store/v11/files/ab/cd")?
+        for beside in [
+            ".cargo/credentials.toml", ".cargo/bin/x", ".m2/settings.xml", ".gradle/gradle.properties", ".pub-cache/bin/x",
+            "Library/pnpm/global/x", ".npmrc", "code/app/package.json",
+        ] {
+            file(beside)?
+        }
+        let r = bloodlet.scan.scan(SCAN_HOME, SCAN_HOME)?
+        let found: Vec<str> = r.findings.map { f => finding_path(f) }
+        found.sort()
+        let want: Vec<str> = expected().map { e => "$SCAN_HOME/${e.0}" }
+        want.push("$SCAN_HOME/Library/pnpm/store/v11")
+        want.sort()
+        assert found == want
+        for f in r.findings {
+            let maven = finding_path(f).ends_with("/.m2/repository")
+            assert f.class == (if maven { bloodlet.Class.Review } else { f.kind.facts().class })
+            if f.kind == .NpmCache { assert f.class == .Regrows }
+            assert f.allocated == 4096
+        }
+    }
+}

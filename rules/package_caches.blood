@@ -1,0 +1,115 @@
+/// Package manager caches, claimed by where the tool documents them.
+///
+/// Whole tool folders such as `~/.npm`, `~/.cargo`, `~/.gradle`, `~/.pub-cache` and `~/Library/pnpm`
+/// are never claimed. Next to the caches they hold settings, credentials and installed commands.
+namespace bloodlet.rules.package_caches
+
+priv enum Doubt {
+    Never
+    Always
+    /// Only with this folder directly inside. `note` is then added to the reason.
+    WhenHas { folder: str, note: str }
+}
+
+/// A folder a tool documents, by its path inside the home folder.
+priv struct Place {
+    path: str
+    kind: bloodlet.Kind
+    /// What the tool keeps there, after "where".
+    holds: str
+    /// A sentence added to the reason whatever is seen. Empty for none.
+    extra: str = ""
+    /// When the place doesn't prove that everything in it can go.
+    doubt: Doubt = .Never
+}
+
+priv const PLACES: [Place; 18] = [
+    Place { path: ".npm/_cacache", kind: .NpmCache, holds: "npm keeps packages it downloads" },
+    Place { path: ".npm/_npx", kind: .NpmCache, holds: "npx keeps packages it runs" },
+    Place { path: "Library/Caches/Yarn", kind: .YarnCache, holds: "Yarn 1 keeps packages it downloads" },
+    Place {
+        path: ".yarn/berry/cache", kind: .YarnCache, holds: "Yarn 2 and later keep packages they download",
+        extra: "Projects that use Plug'n'Play run from it, and need yarn install after it is removed",
+    },
+    Place {
+        path: ".bun/install/cache", kind: .BunCache, holds: "Bun keeps packages it downloads",
+        doubt: .WhenHas { folder: "links", note: "It also has a links folder, Bun's global store, which node_modules folders in projects link into" },
+    },
+    Place { path: ".cargo/registry", kind: .CargoCache, holds: "Cargo keeps crates and the registry index" },
+    Place { path: ".cargo/git", kind: .CargoCache, holds: "Cargo keeps crates from Git" },
+    Place { path: "Library/Caches/go-build", kind: .GoCache, holds: "Go keeps build results" },
+    Place { path: "go/pkg/mod", kind: .GoCache, holds: "Go keeps modules it downloads" },
+    Place { path: "Library/Caches/pip", kind: .PipCache, holds: "pip keeps packages it downloads" },
+    Place { path: ".cache/uv", kind: .UvCache, holds: "uv keeps packages it downloads" },
+    Place { path: ".gradle/caches", kind: .GradleCache, holds: "Gradle keeps what it downloads" },
+    // Maven also installs the projects it builds here, and a download can't bring those back.
+    Place {
+        path: ".m2/repository", kind: .MavenRepository, holds: "Maven keeps packages it downloads",
+        extra: "It can also hold what mvn install built on this Mac, which can't be downloaded again", doubt: .Always,
+    },
+    Place { path: "Library/Caches/CocoaPods", kind: .CocoaPodsCache, holds: "CocoaPods keeps pods it downloads" },
+    Place {
+        path: ".pub-cache/hosted", kind: .PubCache, holds: "Dart and Flutter keep packages from pub.dev and other package servers",
+        extra: "Projects run from it, and need pub get after it is removed",
+    },
+    Place {
+        path: ".pub-cache/git", kind: .PubCache, holds: "Dart and Flutter keep packages from Git",
+        extra: "Projects run from it, and need pub get after it is removed",
+    },
+    Place { path: "Library/Caches/Homebrew", kind: .HomebrewCache, holds: "Homebrew keeps what it downloads" },
+    Place { path: ".cache/blood", kind: .BloodCache, holds: "Blood keeps what it downloads and builds" },
+]
+
+priv const PNPM_STORES: str = "Library/pnpm/store"
+/// What pnpm itself keeps inside a store version. Anything else, such as `links`, is a place projects run from.
+priv const PNPM_OWN: [str; 5] = ["files", "index", "projects", "tmp", "dir-clone-cache"]
+
+pub fn rules() -> Vec<bloodlet.rules.Rule> {
+    [
+        bloodlet.rules.Rule { name: "package_caches.places", judge: judge_places },
+        bloodlet.rules.Rule { name: "package_caches.pnpm_store", judge: judge_pnpm_store },
+    ]
+}
+
+priv fn judge_places(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+    let .Some(at) = folder.in_home() else { return .Pass }
+    for place in PLACES {
+        if place.path != at { continue }
+        let reason = "It is ~/${place.path}, where ${place.holds}."
+        if !place.extra.is_empty() { reason.push(" ${place.extra}.") }
+        let unsure = match place.doubt {
+            .Never => false,
+            .Always => true,
+            .WhenHas { folder: name, note } => {
+                let has = folder.has_folder(name)
+                if has { reason.push(" $note.") }
+                has
+            },
+        }
+        return .Found([bloodlet.rules.Claim { kind: place.kind, reason, unsure }])
+    }
+    .Pass
+}
+
+/// A version folder of pnpm's store, such as `v10`. The store has one per version of its layout.
+priv fn judge_pnpm_store(folder: bloodlet.rules.Folder, _proof: bloodlet.rules.Proof) -> bloodlet.rules.Verdict {
+    let .Some(at) = folder.in_home() else { return .Pass }
+    let name = folder.name()
+    if at != "$PNPM_STORES/$name" || !is_version(name) { return .Pass }
+    let reason = "It is ~/$at, where pnpm keeps packages it downloads. Removing it can free less than its size, because projects share its files through hard links."
+    let unknown = folder.entries.find_index { e => e.is_dir() && !PNPM_OWN.any { n => n == e.name } }
+    if unknown is .Some(i) {
+        reason.push(" It also holds a folder named ${folder.entries[i].name}, and projects and global commands can run straight from such a folder.")
+    }
+    .Found([bloodlet.rules.Claim { kind: .PnpmStore, reason, unsure: unknown is .Some(_) }])
+}
+
+/// `v` and one or more digits.
+priv fn is_version(name: str) -> bool {
+    if !name.starts_with("v") || name.len() < 2 { return false }
+    for i in 1..name.len() {
+        let b = name.byte(i)
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
