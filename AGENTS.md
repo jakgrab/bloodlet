@@ -6,17 +6,11 @@ This is a Blood package (`package.blood` + `.blood` files). `bloodlet scan <path
 
 ## Work on an issue
 
-Tasks are [GitHub issues](https://github.com/jakgrab/bloodlet/issues), and the [board](https://github.com/users/jakgrab/projects/1) shows which can start. When you are told "Do issue #N":
+Tasks are [GitHub issues](https://github.com/jakgrab/bloodlet/issues).
 
-1. Read it with `gh issue view N --comments`. List what blocks it with `gh api repos/jakgrab/bloodlet/issues/N/dependencies/blocked_by --jq '.[] | "#\(.number) \(.state) \(.title)"'`. If a blocker is still open, stop and tell the owner.
-2. If it has the `needs owner` label, get the owner's agreement before you run anything.
-3. Move it to **In progress** on the board.
-4. Fetch, then make a worktree and a branch from `origin/main`. Leave the main checkout alone, because the owner may have uncommitted work there.
-5. Read the docs below from the main checkout, which is the first line of `git worktree list`. An issue may name a planning note, such as `scan-ml` or `product`. It is the file with that name in `.claude/docs/` or `.claude/docs/features/`.
-6. Do what "Done when" says, and nothing from "Out of scope".
-7. Open a pull request with `Closes #N` in its body, and move the issue to **Review**. Only the owner merges.
-
-After a merge, move each issue that has no open blocker left from **Blocked** to **Ready**. GitHub doesn't do this by itself.
+- Before you start one, check what blocks it with `gh api repos/jakgrab/bloodlet/issues/N/dependencies/blocked_by --jq '.[] | "#\(.number) \(.state) \(.title)"'`. Don't start while a blocker is open.
+- Do what "Done when" says, and nothing from "Out of scope".
+- Put `Closes #N` in the body of the pull request.
 
 The repository is public. Keep private notes, local paths and reference images out of issues and pull requests.
 
@@ -29,7 +23,6 @@ The repository is public. Keep private notes, local paths and reference images o
 | Touch anything visible | `.claude/docs/design.md`, and look at the stills in `.claude/docs/reference/` |
 | Add a module or dependency | `.claude/docs/architecture.md` |
 | Add a rule | `rules/README.md` |
-| Pick the next task | The **Ready** column of the [board](https://github.com/users/jakgrab/projects/1) |
 | Set up VS Code or debug | `.claude/docs/vscode.md` |
 
 `.claude/docs/` is private and ignored by Git, so a fresh clone or worktree doesn't have it. If you are the owner's agent and it is missing, ask for it. Otherwise use `README.md` for the goals and safety rules.
