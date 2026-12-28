@@ -35,7 +35,7 @@ pub enum Msg {
 
 /// Height of the list in a panel, in points.
 pub const LIST_H: f32 = 576.0
-pub const ROW_H: f32 = 64.0
+pub const ROW_H: f32 = 96.0
 pub const NOTE_H: f32 = 46.0
 
 /// What is selected in one organ.
@@ -58,7 +58,7 @@ pub struct App {
     pub capacity: Option<Capacity>
     /// Bytes read so far.
     pub read: u64
-    /// Largest first, as the scan reports them.
+    /// In the order the scan met them.
     pub findings: Vec<bloodlet.Finding>
     pub skipped: Vec<bloodlet.scan.Skipped>
     /// What the last scan left, for the places organs take.
@@ -114,8 +114,8 @@ pub fn App.finish(mut a: App, move report: bloodlet.scan.Report) {
     a.read = report.total
     a.findings = report.findings
     a.skipped = report.skipped
-    let basis = if a.remembered.slots.is_empty() { a.live.clone() } else { a.remembered.clone() }
-    let done = bloodlet.organs.settle(a.findings, basis)
+    a.live = bloodlet.organs.follow(a.findings, a.remembered, a.live)
+    let done = bloodlet.organs.settle(a.findings, a.live)
     a.organs = done.organs
     a.settled = .Some(done.layout)
     a.phase = .Done
@@ -202,6 +202,10 @@ pub fn App.found(a: App) -> u64 {
 }
 
 pub fn App.update(mut a: App, msg: Msg) {
+    if msg is .Scroll { dy } {
+        a.scroll = std.num.clamp(a.scroll + dy, 0.0, a.scroll_max())
+        return
+    }
     let before = (a.open.clone(), a.unread)
     match msg {
         .Organ { place } => if a.organ_at(place) is .Some(i) { a.toggle_organ(i) },
@@ -221,7 +225,7 @@ pub fn App.update(mut a: App, msg: Msg) {
             a.open = .None
             a.unread = false
         },
-        .Scroll { dy } => a.scroll += dy,
+        .Scroll { .. } => {},
     }
     if (a.open.clone(), a.unread) != before { a.scroll = 0.0 }
     a.regroup()

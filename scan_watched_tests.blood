@@ -29,9 +29,10 @@ test "every snapshot is a part of the finished report" {
         assert seen.len() > 3
         assert done.total == plain.total
         assert done.findings.len() == plain.findings.len() && done.skipped.len() == plain.skipped.len()
-        for i in 0..plain.findings.len() { assert done.findings[i].allocated == plain.findings[i].allocated }
+        for f in plain.findings { assert size_at(done, path_of(f)) == .Some(f.allocated) }
         let before: u64 = 0
         for snap in seen {
+            for i in 0..snap.findings.len() { assert path_of(snap.findings[i]) == path_of(done.findings[i]) }
             assert snap.total >= before
             before = snap.total
             assert snap.total <= done.total

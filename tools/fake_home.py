@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds a made-up home folder for trying Bloodlet's window: fake_home.py DIR [FILES]
 
-DIR must not exist. It gets Xcode projects of different sizes in DerivedData, some folders nobody
-may open, and FILES small files (default 120000) spread over deep folders so a scan takes a while.
+DIR must not exist. It gets Xcode projects of different sizes in DerivedData, 2000 small projects with
+node_modules, some folders nobody may open, and FILES small files (default 120000) spread over deep folders so a scan takes a while.
 Nothing is read from the real home folder. Remove it with `chmod -R u+rwx DIR; rm -rf DIR`.
 """
 import os, random, sys
@@ -48,6 +48,10 @@ for name, mb, date in projects:
     blob(f"{base}/Index.noindex/DataStore/store", max(mb - 2 * chunk, 0) * 1_000_000 + 1000)
 blob(f"{derived}/ModuleCache.noindex/Clang/cache", 14_000_000)
 blob(f"{derived}/SDKStatCaches.noindex/stat", 3_000_000)
+
+for i in range(2000):
+    blob(f"{home}/dev/lab/p{i}/node_modules/dep/index.js", 100 + i)
+    blob(f"{home}/dev/lab/p{i}/package.json", 2)
 
 # A path of two thousand characters would break some tools, so names stay short and folders deep.
 blob(f"{home}/Documents/Taxes/2025/return.pdf", 5_000_000)

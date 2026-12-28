@@ -134,9 +134,19 @@ pub fn place_id(f: bloodlet.Finding) -> str {
 
 priv fn last_part(path: str) -> str { std.path.file_name(path) ?? path.clone() }
 
+/// The name of one finding. A project's folders all have the same few names, so the folder around one
+/// comes with it: "web/node_modules".
+priv fn item_name_of(f: bloodlet.Finding) -> str {
+    match f.place {
+        .Path { path, .. } => if naming(f.kind) is .Project { "${last_part(std.path.parent(path) ?? "")}/${last_part(path)}" } else { last_part(path) },
+        .Owned { name, .. } => name.clone(),
+    }
+}
+
 /// A finding's names, from the most specific to the least: itself, its part of a big group, its group.
 priv struct Keys {
     item: str
+    item_name: str
     part: str
     part_name: str
     group: str
@@ -145,10 +155,7 @@ priv struct Keys {
 
 priv fn keys_of(f: bloodlet.Finding) -> Keys {
     let id = place_id(f)
-    let item_name = match f.place {
-        .Path { path, .. } => last_part(path),
-        .Owned { name, .. } => name.clone(),
-    }
+    let item_name = item_name_of(f)
     let (part, part_name) = match f.project {
         .Some(p) => ("project:$p", last_part(p)),
         .None => ("kind:${f.kind.facts().label}", f.kind.facts().label.clone()),
@@ -167,7 +174,7 @@ priv fn keys_of(f: bloodlet.Finding) -> Keys {
             ("project:$home", last_part(home))
         },
     }
-    Keys { item: "item:$id", part, part_name, group, group_name }
+    Keys { item: "item:$id", item_name, part, part_name, group, group_name }
 }
 
 priv struct Gather {
@@ -253,16 +260,9 @@ priv fn divide_dominant(move all: Gather, findings: [bloodlet.Finding], total: u
     }
     for i in big.members {
         let k = keys_of(findings[i])
-        if kinds.len() > 1 { out.add(k.part, k.part_name, i, findings[i]) } else { out.add(k.item, last_item(findings[i]), i, findings[i]) }
+        if kinds.len() > 1 { out.add(k.part, k.part_name, i, findings[i]) } else { out.add(k.item, k.item_name, i, findings[i]) }
     }
     out
-}
-
-priv fn last_item(f: bloodlet.Finding) -> str {
-    match f.place {
-        .Path { path, .. } => last_part(path),
-        .Owned { name, .. } => name.clone(),
-    }
 }
 
 /// The organs of a finished scan, and where they hang. Where an organ was remembered in `remembered`
@@ -295,13 +295,14 @@ pub fn settle(findings: [bloodlet.Finding], remembered: Layout) -> Settled {
 
 /// During a scan: the layout to show. With a remembered layout that is the remembered one, and nothing
 /// new gets a place. Without one, a group seen for the first time takes the next free place, in the
-/// order of `findings`, until the named places run out. `live` is what was shown before.
+/// order of `findings`, until the named places run out. That order must be the walk's: then the places
+/// don't depend on when a snapshot was taken. A finding of no size yet holds its place too. `live` is what was shown before.
 pub fn follow(findings: [bloodlet.Finding], remembered: Layout, live: Layout) -> Layout {
     if !remembered.slots.is_empty() { return remembered.clone() }
     let out = live.clone()
     let named: u64 = out.slots.len()
     for f in findings {
-        if !is_shown(f) || named >= PLACES - 1 { continue }
+        if named >= PLACES - 1 { break }
         let k = keys_of(f)
         if out.place_of(k.group).is_some() { continue }
         out.slots.push(Slot { key: k.group.clone(), name: k.group_name.clone(), place: named })
@@ -318,7 +319,7 @@ pub fn assign(findings: [bloodlet.Finding], layout: Layout) -> Vec<Organ> {
         let f = findings[i]
         if !is_shown(f) { continue }
         let k = keys_of(f)
-        if layout.place_of(k.item).is_some() { all.add(k.item, last_item(f), i, f) }
+        if layout.place_of(k.item).is_some() { all.add(k.item, k.item_name, i, f) }
         else if layout.place_of(k.part).is_some() { all.add(k.part, k.part_name, i, f) }
         else if layout.place_of(k.group).is_some() { all.add(k.group, k.group_name, i, f) }
         else { all.add(SMALLER.clone(), SMALLER_NAME.clone(), i, f) }

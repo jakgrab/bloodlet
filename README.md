@@ -4,11 +4,11 @@ A disk cleaner for macOS that treats your Mac as a body. It's written in [Blood]
 
 ![Concept of the main screen: a beating heart shows the disk's used space, surrounded by organs for Docker, node_modules, DerivedData and other categories. Selected organs are filled with blood. A side panel lists Docker's contents.](assets/concept.jpg)
 
-> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. So far it can scan a folder in the terminal and find Xcode's DerivedData and project folders such as `node_modules` and `target`.
+> **Bloodlet doesn't clean anything yet.** The picture is from a design prototype with made-up data. The window shows what a scan really found, which today is Xcode's DerivedData and project folders such as `node_modules` and `target`. You can select things, but nothing can remove a file.
 
 ## The idea
 
-Your disk is the heart. Each kind of clutter is an organ, sized by the space it takes. Select an organ and it fills with blood. Confirm, and it's cut open and drained.
+Your disk is the heart. Each big thing it finds is an organ, with its own name, sized by the space it takes. Select an organ and it fills with blood. Confirm, and it's cut open and drained.
 
 Bloodlet is meant to:
 
@@ -43,10 +43,13 @@ You need a Mac and Blood 0.0.23. Blood is pre-alpha, so other versions may not w
 
 ```sh
 blood test                              # run the tests
-blood run -- scan ~/Library/Developer   # scan a folder. This only reads
+blood run                               # open the window and scan your home folder
+blood run -- open ~/Library/Developer   # open the window and scan one folder
+blood run -- scan ~/Library/Developer   # scan a folder and print what it finds
+blood run -- forget                     # forget where the organs were
 ```
 
-Without a folder to scan, `blood run` prints how to use it.
+Scanning only reads. Where the organs hang is remembered in `~/Library/Application Support/Bloodlet/organs.json` after a scan of the whole home folder. Folders Bloodlet could not read are listed under "Not scanned".
 
 Planned work is in the [issues](https://github.com/jakgrab/bloodlet/issues). `AGENTS.md` holds the instructions for coding agents. The detailed planning docs it mentions aren't published.
 

@@ -105,6 +105,9 @@ test "at their largest, no organ, label, the heart or the bar overlaps another" 
             let o = hang(j)
             assert !overlaps(at, label_box(o, o.r))
             assert !hits_circle(at, o.x, o.y, o.r)
+            // With a panel open everything but the text is smaller.
+            let near = (h.x - o.x).abs() * SMALL
+            assert near >= NAME_MOST.to_f32() * 7.9 + 20.0 || (h.y - o.y).abs() * SMALL > LABEL_H
         }
     }
 }
@@ -212,4 +215,11 @@ test "five thousand findings in an open panel stay within the reserved paint" {
     s.app.update(.Scroll { dy: 1.0e9 })
     frame(mut w, s, mut sh)
     assert sh.hits < 200
+}
+
+test "a long reason takes two lines, broken at a space" {
+    assert two_lines("short", 10) == ("short", "")
+    assert two_lines("one two three four", 9) == ("one two", "thre…four")
+    let (one, two) = two_lines("éééééééééé", 5)
+    assert one == "éé" && two.contains("…")
 }

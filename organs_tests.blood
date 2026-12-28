@@ -286,3 +286,29 @@ test "every kind has a naming" {
         assert n is .Tool(_) || n is .Project || n is .Item
     }
 }
+
+test "places don't depend on when snapshots were taken" {
+    let fs = varied()
+    let once = follow(fs, Layout.empty(), Layout.empty())
+    for every in [1u64, 2, 5] {
+        let live = Layout.empty()
+        let seen: Vec<bloodlet.Finding> = []
+        for i in 0..fs.len() {
+            // A finding is met before its size is known.
+            seen.push(bloodlet.Finding { allocated: 0, ..fs[i].clone() })
+            if i % every == 0 { live = follow(seen, Layout.empty(), live) }
+            seen[i].allocated = fs[i].allocated
+        }
+        assert same_layout(follow(seen, Layout.empty(), live), once)
+    }
+}
+
+test "when one project is most of it, its folders are told apart by the folder around them" {
+    let fs = [
+        find(.NodeModules, "/h/dev/shop/web/node_modules", 900, .Some("/h/dev/shop")),
+        find(.NodeModules, "/h/dev/shop/api/node_modules", 800, .Some("/h/dev/shop")),
+    ]
+    let organs = settle(fs, Layout.empty()).organs
+    assert got_in(organs, "web/node_modules").bytes == 900
+    assert got_in(organs, "api/node_modules").bytes == 800
+}

@@ -11,7 +11,7 @@ pub struct Report {
     pub root: str
     /// Allocated bytes of the root and everything under it that was read, as `du -x` counts them.
     pub total: u64
-    /// Largest first. They never overlap, so their sizes add up to at most `total`.
+    /// Largest first when `scan` made it. They never overlap, so their sizes add up to at most `total`.
     pub findings: Vec<bloodlet.Finding>
     pub skipped: Vec<Skipped>
 }
@@ -27,7 +27,7 @@ pub fn scan(root: str, home: str) -> Report needs { bloodlet.Disk, std.sys.Clock
 pub struct Stopped {}
 
 /// Like `scan`, but after each folder it gives `tell` the walk so far, and goes on only while `tell`
-/// says true. `Walk.report` makes a snapshot. A scan that `tell` stopped fails with `Stopped`.
+/// says true. `Walk.report` makes a snapshot, and the result is the last one, in the same order. A scan that `tell` stopped fails with `Stopped`.
 pub fn scan_watched(root: str, home: str, tell: Walk -> bool) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError, Stopped } {
     let (w, done) = walk_through(root, home, bloodlet.rules.all(), tell)?
     if !done { fail Stopped {} }
@@ -71,7 +71,12 @@ priv struct Inside {
 
 priv fn scan_with(root: str, home: str, rules: Vec<bloodlet.rules.Rule>) -> Report needs { bloodlet.Disk, std.sys.Clock } fails { bloodlet.ReadError } {
     let (w, _) = walk_through(root, home, rules, { _ => true })?
-    w.report()
+    let r = w.report()
+    r.findings.sort_by { a, b => match std.Ord.cmp(b.allocated, a.allocated) {
+        .Equal => std.Ord.cmp(path_of(a), path_of(b)),
+        order => order,
+    } }
+    r
 }
 
 /// The walk, and whether it ran to the end.
@@ -96,15 +101,10 @@ priv fn walk_through(root: str, home: str, rules: Vec<bloodlet.rules.Rule>, tell
     (w, more)
 }
 
-/// What has been found so far, as `scan` would report it. Findings keep their places in the walk, so a
-/// snapshot never has one that a longer walk lacks, and a finding never gets smaller.
+/// What has been found so far. The findings are in the order the walk met them, so a later snapshot
+/// only adds to the end of the list and makes sizes larger.
 pub fn Walk.report(w: Walk) -> Report {
-    let findings = w.findings.clone()
-    findings.sort_by { a, b => match std.Ord.cmp(b.allocated, a.allocated) {
-        .Equal => std.Ord.cmp(path_of(a), path_of(b)),
-        order => order,
-    } }
-    Report { root: w.root.clone(), total: w.total, findings, skipped: w.skipped.clone() }
+    Report { root: w.root.clone(), total: w.total, findings: w.findings.clone(), skipped: w.skipped.clone() }
 }
 
 priv fn path_of(f: bloodlet.Finding) -> str {
