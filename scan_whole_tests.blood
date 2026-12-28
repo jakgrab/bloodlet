@@ -47,7 +47,7 @@ test "every kept thing is measured once, however they nest" {
         let r = scan_with("/r", HOME, [whole(keep_all, describe)])?
         assert names(r) == [
             "/r 16384 0 false", "/r/a 12288 0 false", "/r/a/b 4096 0 false",
-            "/r/a/b/x 4096 0 false", "/r/a/y 8192 0 false", "/r/z 4096 0 false",
+            "/r/a/b/x 4096 0 false", "/r/a/y 8192 0 false", "/r/link 0 0 false", "/r/z 4096 0 false",
         ]
         assert r.total == 16384
     }
@@ -105,13 +105,56 @@ test "a larger claim replaces what is inside it, and nothing inside it can be cl
     }
 }
 
-test "a report-only claim never hides something that can be removed" {
+test "a report-only claim never replaces something that can be removed" {
     provide { Mem } {
         file("/r/victim/box/a", 1)?
         let r = scan_with("/r", HOME, [rule("a", box_a), whole(keep_all, report_victim)])?
         assert reasons(r) == ["a"]
         let alone = scan_with("/r", HOME, [whole(keep_all, report_victim)])?
         assert reasons(alone) == ["report only"]
+    }
+}
+
+priv fn claim_p(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.AppCache, "/home/x/p", "whole")])
+}
+
+priv fn arch_as_archive(f: bloodlet.rules.Folder, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if f.name() == "arch" { .Found([claim(.XcodeArchive, .Folder, "archive")]) } else { .Pass }
+}
+
+test "a larger claim is never selected when it replaces something to review" {
+    provide { Mem } {
+        file("/home/x/p/arch/x", 1)?
+        let r = scan_with(HOME, HOME, [rule("a", arch_as_archive), whole(keep_all, claim_p)])?
+        assert reasons(r) == ["whole"]
+        assert r.findings[0].class == .Review
+    }
+}
+
+test "a larger claim is dropped when a repository's .git was found inside it" {
+    provide { Mem } {
+        file("/home/x/p/.git/config", 1)?
+        let r = scan_with(HOME, HOME, [rule("g", git_report_only), whole(keep_all, claim_p)])?
+        assert reasons(r) == ["git"]
+    }
+}
+
+priv fn claim_far(_s: bloodlet.rules.Seen, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
+    .Found([kept(.AppCache, "/r/mnt", "mnt"), kept(.AppCache, "/r/other_dev", "dev"), kept(.AppCache, "/r/link", "link")])
+}
+
+priv fn claim_far_inside(f: bloodlet.rules.Folder, _a: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Target> {
+    if f.path == "/r" { .Found([claim(.AppCache, .Inside("mnt"), "mnt"), claim(.AppCache, .Inside("other_dev"), "dev")]) } else { .Pass }
+}
+
+test "a symlink or a folder on another volume is never a finding" {
+    provide { Mem, bloodlet.Disk.Flaky } {
+        file("/r/mnt/x", 1)?
+        file("/r/other_dev/x", 1)?
+        std.sys.Fs.symlink("/r/mnt", "/r/link")?
+        assert scan_with("/r", HOME, [whole(keep_all, claim_far)])?.findings.is_empty()
+        assert scan_with("/r", HOME, [rule("x", claim_far_inside)])?.findings.is_empty()
     }
 }
 

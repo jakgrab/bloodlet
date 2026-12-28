@@ -7,12 +7,17 @@ priv const HEX: str = "0123456789abcdef"
 pub fn render(r: bloodlet.scan.Report) -> str {
     let out = "Scanned ${escape(r.root)}\n"
     let found: u64 = 0
+    let owned: u64 = 0
     for f in r.findings {
         out.push("\n")
         out.push(finding_text(f))
-        found += f.allocated
+        match f.place {
+            .Path { .. } => found += f.allocated,
+            .Owned { .. } => owned += f.allocated,
+        }
     }
     out.push("\nFindings: ${r.findings.len()}, ${bytes_text(found)}\n")
+    if owned > 0 { out.push("Kept by tools: ${bytes_text(owned)}, as the tools report it. The total may already hold it.\n") }
     out.push("Total: ${bytes_text(r.total)}\n")
     if !r.skipped.is_empty() {
         out.push("\nNot scanned: ${r.skipped.len()}\n")

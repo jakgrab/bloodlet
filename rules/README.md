@@ -14,7 +14,7 @@ Copy `derived_data.blood` and `derived_data_tests.blood`. They are the example. 
 ## Which rule to write
 
 - `Rule.Folder` judges one folder at a time, during the walk. Prefer it.
-- `Rule.Whole` compares things from the whole scan, after the walk. Its `collect` is asked about every folder and returns what to keep. Its `judge` then gets a `Seen`: the kept items with their measured sizes, and everything found so far.
+- `Rule.Whole` compares things from the whole scan, after the walk. Its `collect` is asked about every folder and returns what to keep. Its `judge` then gets a `Seen`: the kept items with their measured sizes, everything found so far, and what wasn't scanned.
 
 Keep as little as you can. A whole disk has millions of files, and each kept item stays in memory until the scan ends.
 
@@ -50,8 +50,9 @@ A rule can't read anything itself. It returns `.Ask(questions)`, and the scanner
 - Paths are absolute. `folder.at("Contents/Info.plist")` makes one. A path may be outside the scanned folder, but the scanner refuses one that goes through a symlink, is only in iCloud, or is on another volume.
 - Ask for everything you need at once. After 32 rounds, or when you ask only what you already asked, the scanner passes your rule over.
 - `.Unknown(why)` means there is no answer. It proves nothing, so never read it as "not there" or "not used".
+- A folder that wasn't scanned may hold a file that uses what you found. When `Seen.skipped` isn't empty, set `unsure: true` and say so in the reason.
 
-A command is a `Query`, in `query.blood`. Its program and arguments are fixed there, no shell sees them, and it must only read. Run one only after you kept something on the disk that it is about. Otherwise a Mac without the tool is told that the tool is missing. When a command gives no answer, the scanner reports its tool as not scanned. You only have to pass.
+A command is a `Query`, in `query.blood`. Its program and arguments are fixed there, no shell sees them, and it must only read. Run one only after you kept something on the disk that it is about. Otherwise a Mac without the tool is told that the tool is missing. When a command gives no answer, the scanner reports its tool as not scanned. You only have to pass. When it answers in a form you don't know, return `.NotUnderstood(query)`, so that it isn't taken for an empty answer.
 
 ## What you return
 
@@ -63,7 +64,9 @@ A folder rule claims `.Folder` or `.Inside(name)`. A whole-scan rule claims `.Ke
 
 The scanner drops a claim on a missing target, a symlink, something already claimed, or a protected path. It never judges anything inside what you claim, so findings can't overlap. Rules run in order and the first claim wins. Folder rules all run before whole-scan rules.
 
-A whole-scan rule can claim a folder that already has findings inside it. The larger claim then replaces them. If its kind is report only, it is dropped instead, so that it doesn't hide what can be removed. To report on a whole repository, claim its `.git`.
+A whole-scan rule can claim a folder that already has findings inside it. The larger claim then replaces them, and it is Review if any of them was. It is dropped if one of them is on a protected path.
+
+To report on a whole repository, claim only its `.git`. A report-only claim on the whole folder is dropped when something inside was already found, and otherwise it keeps later rules out of the folder.
 
 A rule that keeps one of several equal things, such as duplicates, goes last in `rules.all()`. Otherwise a later rule could claim the copy it kept.
 

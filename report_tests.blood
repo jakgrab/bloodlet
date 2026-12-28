@@ -81,6 +81,12 @@ test "a tool that gave no answer is named, and the total isn't called too small"
     assert !out.contains("missing from the total")
 }
 
+test "sizes that tools report are not added to sizes on the disk" {
+    let volume = bloodlet.Finding { place: .Owned { owner: .Docker, name: "db" }, ..finding(.DockerVolume, "", 50_000_000, 0) }
+    let out = render(report([volume, finding(.DerivedData, "/p", 4096, 0)], []))
+    assert out.contains("Findings: 2, 4096 bytes (4.1 KB)\nKept by tools: 50000000 bytes (50.0 MB), as the tools report it. The total may already hold it.\nTotal: ")
+}
+
 test "one unread thing is not called things" {
     let out = render(report([finding(.DerivedData, "/p", 1, 1)], [bloodlet.scan.Skipped.Path { path: "/p/a", why: .Denied }]))
     assert out.contains("1 thing inside were not read")

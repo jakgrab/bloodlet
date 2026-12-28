@@ -196,7 +196,7 @@ priv fn keep_inside(mut w: Walk, folder: bloodlet.rules.Folder, wanted: Vec<Want
     }
     for want in wanted {
         let .Some(index) = by_name.lookup(want.name) else { continue }
-        let .Some(i) = inside_spot(mut w, folder, folder.entries[index], mut here) else { continue }
+        let i = inside_spot(mut w, folder, folder.entries[index], mut here)
         w.kept[want.rule].push(i)
     }
 }
@@ -215,13 +215,12 @@ priv fn folder_spot(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, mut he
 }
 
 /// The spot of something directly in the folder being visited. `visit` hasn't counted it yet.
-priv fn inside_spot(mut w: Walk, folder: bloodlet.rules.Folder, e: bloodlet.Entry, mut here: Here) -> Option<u64> {
-    if here.inside.lookup(e.name) is .Some(i) { return .Some(i) }
-    if !(e.is_file() || e.is_dir()) { return .None }
+priv fn inside_spot(mut w: Walk, folder: bloodlet.rules.Folder, e: bloodlet.Entry, mut here: Here) -> u64 {
+    if here.inside.lookup(e.name) is .Some(i) { return i }
     let i = w.spots.len()
     w.spots.push(Spot { path: std.path.join(folder.path, e.name), entry: e.clone(), parent: here.spot, allocated: 0, unread: 0, claimed: false })
     here.inside.insert(e.name.clone(), i)
-    .Some(i)
+    i
 }
 
 /// Shows the folder to every folder rule in order and records what they claim.
@@ -242,6 +241,11 @@ priv fn settle<T>(mut w: Walk, mut answers: bloodlet.rules.Answers, judge: blood
         match move judge(answers) {
             .Pass => return [],
             .Found(claims) => return claims,
+            .NotUnderstood(query) => {
+                let gap = Skipped.Tool { tool: query.fixed().tool, why: .NotUnderstood }
+                if !w.skipped.contains(gap) { w.skipped.push(gap) }
+                return []
+            },
             .Ask(questions) => if !answer(mut w, questions, mut answers) { return [] },
         }
     }
@@ -260,8 +264,8 @@ priv fn accept(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, claim: bloo
         .Inside(name) => {
             if here.inside.contains(name) { return }
             let .Some(at) = folder.entries.find_index { e => e.name == name } else { return }
-            if is_refused(w, folder.at(name), claim.kind) { return }
-            let .Some(i) = inside_spot(mut w, folder, folder.entries[at], mut here) else { return }
+            if !is_claimable(w, folder.entries[at]) || is_refused(w, folder.at(name), claim.kind) { return }
+            let i = inside_spot(mut w, folder, folder.entries[at], mut here)
             hold(mut w, i, claim)
         },
     }
@@ -270,6 +274,11 @@ priv fn accept(mut w: Walk, folder: bloodlet.rules.Folder, job: Job, claim: bloo
 /// Whether `rules.is_protected` keeps this path from being found as this kind.
 priv fn is_refused(w: Walk, path: str, kind: bloodlet.Kind) -> bool {
     bloodlet.rules.is_protected(path, w.home) && kind.facts().action is .Some(_)
+}
+
+/// Whether this is a plain file or folder on the scanned volume.
+priv fn is_claimable(w: Walk, e: bloodlet.Entry) -> bool {
+    (e.is_file() || e.is_dir()) && !e.mount && e.id.dev == w.dev
 }
 
 /// Records a finding on a spot. Before `add_up`, its size isn't known yet.
@@ -340,7 +349,7 @@ priv fn seen_by(w: Walk, rule: u64) -> bloodlet.rules.Seen {
     }
     let findings: Vec<bloodlet.Finding> = []
     for h in w.held { findings.push(h.finding.clone()) }
-    bloodlet.rules.Seen { root: w.root.clone(), home: w.home.clone(), now: w.now, items, findings }
+    bloodlet.rules.Seen { root: w.root.clone(), home: w.home.clone(), now: w.now, items, findings, skipped: w.skipped.clone() }
 }
 
 priv fn is_claimed(w: Walk, spot: u64) -> bool {
@@ -365,18 +374,27 @@ priv fn accept_whole(mut w: Walk, kept: Map<str, u64>, claim: bloodlet.rules.Cla
     match claim.target {
         .Kept(path) => {
             let .Some(i) = kept.lookup(path) else { return }
-            if is_claimed(w, i) || is_refused(w, path, claim.kind) { return }
+            if is_claimed(w, i) || !is_claimable(w, w.spots[i].entry) || is_refused(w, path, claim.kind) { return }
             // A larger claim replaces what is inside it, as it does during the walk, where nothing
-            // inside is judged. One that only reports must not hide what can be removed.
+            // inside is judged.
+            let review = false
             if w.spots[i].entry.is_dir() && w.held.any({ h => is_within(w, h.spot, i) }) {
+                // One that only reports would hide what can be removed.
                 if claim.kind.facts().action is .None { return }
                 let outside: Vec<Held> = []
                 for h in w.held {
-                    if !is_within(w, h.spot, i) { outside.push(h.clone()) }
+                    if !is_within(w, h.spot, i) {
+                        outside.push(h.clone())
+                        continue
+                    }
+                    // Something inside must never be offered, so neither can the whole.
+                    if is_refused(w, path_of(h.finding), claim.kind) { return }
+                    if h.finding.class == .Review { review = true }
                 }
                 w.held = outside
             }
             hold(mut w, i, claim)
+            if review { w.held[w.held.len() - 1].finding.class = .Review }
         },
         .Owned { owner, name, allocated } => {
             let place = bloodlet.Place.Owned { owner, name: name.clone() }

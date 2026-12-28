@@ -46,9 +46,11 @@ pub struct Seen {
     pub items: Vec<Item>
     /// What earlier rules found.
     pub findings: Vec<bloodlet.Finding>
+    /// What wasn't scanned. When it isn't empty, something may be in use without this rule knowing.
+    pub skipped: Vec<bloodlet.scan.Skipped>
 }
 
-/// A file or folder the walk kept for a rule.
+/// Something the walk kept for a rule. It can be a symlink, which can't be claimed.
 pub struct Item {
     pub path: str
     pub entry: bloodlet.Entry
@@ -144,6 +146,8 @@ pub enum Verdict<T> {
     Ask(Vec<Question>)
     /// The scanner doesn't judge anything inside what is claimed, so findings never overlap.
     Found(Vec<Claim<T>>)
+    /// This command's output isn't in a form I know. The tool is reported as not scanned.
+    NotUnderstood(bloodlet.Query)
 }
 
 pub enum Rule {

@@ -38,6 +38,8 @@ pub enum Unrun {
     /// It wrote more than `MAX_OUTPUT` bytes.
     TooLong
     NotText
+    /// The rule that asked couldn't make sense of the answer.
+    NotUnderstood
     /// macOS wouldn't start it.
     NotStarted
 }
@@ -50,6 +52,7 @@ pub fn Unrun.words(why: Unrun) -> str {
         .Killed => "was stopped before it finished",
         .TooLong => "answered with too much text",
         .NotText => "answered with something that isn't text",
+        .NotUnderstood => "answered in a form Bloodlet doesn't know",
         .NotStarted => "couldn't be started",
     }
 }

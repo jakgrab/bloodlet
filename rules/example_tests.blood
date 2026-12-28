@@ -72,7 +72,7 @@ priv fn judge_simulators(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answ
         // The scanner reports the tool as not scanned.
         .Unknown(_) => .Pass,
         .Known(json) => {
-            let orphans = try { orphans_in(json)? } catch { std.json.Bad { .. } => return .Pass }
+            let orphans = try { orphans_in(json)? } catch { std.json.Bad { .. } => return .NotUnderstood(.SimulatorDevices) }
             let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
             for item in seen.items {
                 if orphans.contains(item.entry.name) {
@@ -128,14 +128,26 @@ test "a missing tool is reported, but only when there is something to ask it" {
     }
 }
 
+test "an answer in another form is reported, not taken for no simulators" {
+    let answers: Map<bloodlet.Query, Result<str, bloodlet.Unrun>> = Map.new()
+    answers.insert(.SimulatorDevices, .Ok("Install Started"))
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.Fake(move answers) } {
+        put("$HOME/$DEVICES/AAA/data/app", 8192)?
+        let r = bloodlet.scan.scan_with(HOME, HOME, simulator_rules())?
+        assert r.findings.is_empty()
+        assert r.skipped == [.Tool { tool: "simctl", why: .NotUnderstood }]
+    }
+}
+
 // 3. Many small files in many folders say what is in use.
 
 priv const NODE_VERSIONS: str = ".nvm/versions/node"
 
-/// Keeps every `.nvmrc` as well as every installed version.
+/// Keeps every `.nvmrc` as well as every installed version. A `.nvmrc` that is a symlink is kept too,
+/// because it still asks for a version.
 priv fn collect_node(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Target> {
     let out: Vec<bloodlet.rules.Target> = []
-    if folder.has_file(".nvmrc") { out.push(.Inside(".nvmrc")) }
+    if folder.entries.any({ e => e.name == ".nvmrc" }) { out.push(.Inside(".nvmrc")) }
     if folder.in_home() == .Some(NODE_VERSIONS) {
         for e in folder.entries {
             if e.is_dir() { out.push(.Inside(e.name.clone())) }
@@ -149,7 +161,7 @@ priv fn judge_node(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -
     let questions: Vec<bloodlet.rules.Question> = []
     let used: Set<str> = Set.new()
     for item in seen.items {
-        if !item.entry.is_file() { continue }
+        if item.entry.name != ".nvmrc" { continue }
         match answers.text(item.path) {
             .NotAsked => questions.push(.Text(item.path.clone())),
             .Known(text) => used.insert(text.trim()),
@@ -158,11 +170,13 @@ priv fn judge_node(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -
         }
     }
     if !questions.is_empty() { return .Ask(questions) }
+    let gaps = seen.skipped.len()
+    let reason = if gaps == 0 { "No .nvmrc in ${seen.root} asks for it" } else { "No .nvmrc in ${seen.root} asks for it, but $gaps places weren't scanned" }
     let claims: Vec<bloodlet.rules.Claim<bloodlet.rules.Subject>> = []
     for item in seen.items {
-        if item.entry.is_dir() && !used.contains(item.entry.name) {
+        if item.entry.name != ".nvmrc" && !used.contains(item.entry.name) {
             claims.push(bloodlet.rules.Claim {
-                kind: .ToolchainVersion, target: .Kept(item.path.clone()), reason: "No .nvmrc in ${seen.root} asks for it",
+                kind: .ToolchainVersion, target: .Kept(item.path.clone()), reason: reason.clone(), unsure: gaps > 0,
             })
         }
     }
@@ -184,6 +198,19 @@ test "files in many folders say which version is in use" {
     }
 }
 
+test "a folder that wasn't scanned makes the claim unsure, and a linked .nvmrc stops it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Disk.Flaky, bloodlet.Commands.NoTools } {
+        put("$HOME/$NODE_VERSIONS/v18.0.0/bin/node", 8192)?
+        write("$HOME/denied/.nvmrc", "v18.0.0")?
+        let rules: Vec<bloodlet.rules.Rule> = [.Whole { name: "example.node", collect: collect_node, judge: judge_node }]
+        let r = bloodlet.scan.scan_with(HOME, HOME, rules)?
+        assert r.findings[0].reason == "No .nvmrc in /Users/x asks for it, but 1 places weren't scanned"
+        std.sys.Fs.make_dir_all("$HOME/a")?
+        std.sys.Fs.symlink("$HOME/denied/.nvmrc", "$HOME/a/.nvmrc")?
+        assert bloodlet.scan.scan_with(HOME, HOME, rules)?.findings.is_empty()
+    }
+}
+
 // 4. Files that aren't findings are compared with each other, by size and then by content.
 
 priv const LARGE: u64 = 8192
@@ -199,11 +226,10 @@ priv fn collect_large(folder: bloodlet.rules.Folder) -> Vec<bloodlet.rules.Targe
 /// Reads only files that share their size with another one, because reading is slow.
 priv fn judge_duplicates(seen: bloodlet.rules.Seen, answers: bloodlet.rules.Answers) -> bloodlet.rules.Verdict<bloodlet.rules.Subject> {
     let sizes: Map<u64, u64> = Map.new()
-    let files: Set<u64> = Set.new()
     let candidates: Vec<bloodlet.rules.Item> = []
     for item in seen.items {
-        // Two names of one file are not two copies.
-        if item.claimed || !files.insert(item.entry.id.low) { continue }
+        // A file with two names is not two copies, and removing one name frees nothing.
+        if item.claimed || item.entry.links > 1 { continue }
         sizes.insert(item.entry.len, (sizes.lookup(item.entry.len) ?? 0) + 1)
         candidates.push(item.clone())
     }
@@ -231,11 +257,12 @@ test "large files are compared by content, and one copy is always kept" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, bloodlet.Disk.Memory, bloodlet.Commands.NoTools } {
         put("/r/a", 8192)?
         put("/r/b", 8192)?
+        put("/r/linked", 8192)?
         put("/r/longer", 8193)?
         put("/r/small", 1)?
         put("/r/small2", 1)?
         std.sys.Fs.write("/r/other", Vec.filled(8192, 1u8))?
-        std.sys.Fs.link_os(std.path.OsPath.from_str("/r/a"), std.path.OsPath.from_str("/r/a_again"))?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("/r/linked"), std.path.OsPath.from_str("/r/linked_again"))?
         let r = bloodlet.scan.scan_with("/r", HOME, [.Whole { name: "example.duplicates", collect: collect_large, judge: judge_duplicates }])?
         assert found(r) == ["/r/b, 8192"]
         assert r.findings[0].reason == "It has the same content as /r/a"
